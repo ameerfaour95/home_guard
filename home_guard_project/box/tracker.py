@@ -771,6 +771,13 @@ class CameraTracker:
         with self._lock:
             return [(ts, ids) for ts, ids in self._looks if t0 <= ts <= t1]
 
+    def people_seen(self, t0: float) -> Tuple[Optional[float], Optional[float]]:
+        """``(the last look with a person since t0, the latest look)``, None where there is none: whether the
+        person of an alert has left the view (alert_clips.owner_clip_end, the owner's video, 2026-10-22)."""
+        with self._lock:
+            seen = [t.last_seen for t in self._active + self._history if t.kind == "person" and t.last_seen >= t0]
+            return (max(seen) if seen else None), self._last_ts
+
     def person_looks(self, ts: float) -> List[Dict[str, Any]]:
         """The people boxed in the look at *ts* (the last ``update``), for the appearance memory (reid.py): ``id,
         first_seen, box`` (normalised x1, y1, x2, y2), ``conf`` (this look's detector score) and ``confirmed``."""
@@ -841,3 +848,6 @@ class TrackerRegistry:
 
     def person_looks(self, camera: str, ts: float) -> List[Dict[str, Any]]:
         return self.get(camera).person_looks(ts)
+
+    def people_seen(self, camera: str, t0: float) -> Tuple[Optional[float], Optional[float]]:
+        return self.get(camera).people_seen(t0)

@@ -74,6 +74,7 @@ TAG_WAIT_SEC = 86400.0     # how long "Other…" waits for the owner's words, as
 # a question, a complaint or a command goes to the assistant while the wait stays open.
 TAG_IMPLICIT_SEC = 180.0
 CALLBACK_DATA_LIMIT = 64  # Telegram refuses a button whose callback data is longer (bytes)
+WITHOUT_VIDEO_KEPT = 200   # held messages sent with their picture, remembered for their late clip
 VIDEO_WAIT_SEC = 60.0  # an alert waits this long for its video; then it goes out with the picture
 # 2026-10-09 12:47-12:48: a 40 s "מה קורה" turn held the inbox; the owner's ✏️ taps waited unanswered (no spinner
 # stop, Telegram then refused the late answers with 400) and each one asked again. Now: the same button on the same
@@ -560,6 +561,8 @@ class OwnerAssistant:
     # other messages held the same way (hold: key -> {"send": ...}).
     _held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     _held_lock: Any = field(default_factory=threading.Lock)
+    # Held messages (hold) that went out with their picture, no clip in time: release() sends the clip under them.
+    _without_video: Dict[str, float] = field(default_factory=dict)
 
     def answered(self, alert_id: str) -> bool:
         """True once the owner answered *alert_id*: seen by the inbox in this run, or saved in the live folder or
@@ -671,11 +674,24 @@ class OwnerAssistant:
             log.warning("Message %s not held for its video (%s); sending it now", key, exc)
             return False
 
-    def release(self, key: str, video: str) -> Optional[Dict[str, Any]]:
+    def release(self, key: str, video: str, silent: bool = True) -> Optional[Dict[str, Any]]:
         """The clip of a message held by :meth:`hold` is written (*video*, ``""`` when it could not be): send it
-        now. None when nothing waits under *key* (already sent with its picture, or never held): unlike an alert's
-        :meth:`send_clip`, no late video follows, so a quiet day line stays one message. Never raises."""
-        return self._release(key, video)
+        now. A message that already went out with its picture (no clip within ``video_wait``) gets the clip as a
+        reply under it, like an alert (:meth:`send_clip`; owner, 2026-10-22: "never a photo alone"), without a
+        sound when *silent*. None when there is neither a held message nor a clip. Never raises."""
+        released = self._release(key, video)
+        if released is not None or not video:
+            return released
+        with self._held_lock:
+            late = self._without_video.pop(key, None) is not None
+        if not late:
+            return None                              # never held, or it already went out as its video
+        try:
+            return send_clip(self.cfg, self.index, key, video, post_multipart=telegram_notify._http_post_multipart,
+                             feed=self.feed, silent=silent)
+        except Exception as exc:  # noqa: BLE001 - runs on the clip writer's thread
+            log.warning("Late video of %s not sent: %s", key, exc)
+            return {"sent": False, "error": str(exc)}
 
     def _deliver(self, alert: Dict[str, Any], text: str, image: Optional[bytes], silent: bool, lang: str,
                  video: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -696,6 +712,11 @@ class OwnerAssistant:
             if not video:
                 log.info("%s %s goes out without its video", "Message" if "send" in held else "Alert", alert_id)
             if "send" in held:                       # a held message that is not an alert (hold)
+                if not video:
+                    with self._held_lock:
+                        self._without_video[alert_id] = time.time()
+                        for old in list(self._without_video)[:-WITHOUT_VIDEO_KEPT]:
+                            self._without_video.pop(old, None)
                 res = held["send"](video)
                 return res if isinstance(res, dict) else {"sent": False, "error": "no result"}
             res = self._deliver(held["alert"], held["text"], held["image"], held["silent"], held["lang"], video or None,

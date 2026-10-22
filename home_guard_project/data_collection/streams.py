@@ -191,6 +191,18 @@ class SubStreamThread:
             float(self.cfg.STORE_FPS),
         )
 
+    def get_frames_between(self, t0: float, t1: float) -> List[Tuple[float, np.ndarray]]:
+        """Decompress the buffered frames taken in ``[t0, t1]``, each with its own time (the box's owner video
+        reaches past the clip window, 2026-10-22). [] when none are buffered."""
+        with self.buf_lock:
+            items = [(t, b) for (t, b) in self.buf if t0 <= t <= t1]
+        out = []
+        for ts, jpeg_bytes in items:
+            frame = cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if frame is not None:
+                out.append((ts, frame))
+        return out
+
     def is_opened(self) -> bool:
         with self.lock:
             return self.capture is not None and self.capture.isOpened()

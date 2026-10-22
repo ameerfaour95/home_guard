@@ -154,7 +154,10 @@ class AssistantHoldTest(Base):
         self.assistant.hold("k1", lambda video: got.append(video) or {"sent": True})
         _Timer.made[0].fire()
         self.assertEqual(got, [""])
-        self.assertIsNone(self.assistant.release("k1", self.clip))      # no late video for a held line
+        self.assertIsNone(self.assistant.release("k1", ""))             # nothing held, no clip: nothing
+        self.assertFalse(self.assistant.release("k1", self.clip)["sent"])   # its message is not in the index
+        self.assertIsNone(self.assistant.release("k1", self.clip))      # one late try only
+        self.assertIsNone(self.assistant.release("never", self.clip))
         self.assertEqual(self.tg.calls, [])
 
     def test_not_held_in_dry_run_twice_or_without_a_key(self) -> None:
@@ -228,8 +231,12 @@ class DayLineAsVideoTest(Base):
         _Timer.made[0].fire()
         self.assertEqual(self.tg.methods(), ["sendPhoto"])
         self.assertEqual(self.s.threads[0].messages[0]["message_id"], 701)
-        self.assertIsNone(self.assistant.release("ch3_a1", self.clip))
-        self.assertEqual(self.tg.methods(), ["sendPhoto"])
+        # Owner, 2026-10-22: "never a photo alone": the clip still follows, as a quiet reply under the photo.
+        self.assertTrue(self.assistant.release("ch3_a1", self.clip)["sent"])
+        self.assertEqual(self.tg.methods(), ["sendPhoto", "sendVideo"])
+        f = self.tg.calls[1]["fields"]
+        self.assertEqual((f["reply_to_message_id"], f["disable_notification"]), ("701", "true"))
+        self.assertEqual(len(self.s.threads[0].messages), 1)            # the thread still answers to the photo
 
     def test_a_neighbour_camera_while_the_question_waits_is_not_asked_twice(self) -> None:
         self.look()
@@ -315,7 +322,7 @@ class ClipJobReleasesTheDayLineTest(unittest.TestCase):
         calls: List[Any] = []
 
         class Assistant:
-            def release(self, alert_id, clip_path):
+            def release(self, alert_id, clip_path, silent=True):
                 calls.append(("release", alert_id, clip_path))
                 return {"sent": True}
 
