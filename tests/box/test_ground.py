@@ -72,6 +72,25 @@ class GroundOfTest(unittest.TestCase):
         g = gr.ground_of([walk([0.8, 0.8, 0.8, 0.2, 0.2, 0.2])], scene)
         self.assertEqual(g.on, "")
 
+    def test_a_walk_across_several_of_the_neighbours_areas_is_the_neighbours(self) -> None:
+        # Owner, 2026-10-21 09:35 ch2: a worker walked through three of the neighbour's areas (5 looks: 7, 1, 1, 7,
+        # the neighbour's side), never 3 looks in a row in one area; it went out as "unknown ground".
+        upper = ((0.5, 0.0), (1.0, 0.0), (1.0, 0.5), (0.5, 0.5))
+        lower = ((0.5, 0.5), (1.0, 0.5), (1.0, 1.0), (0.5, 1.0))
+        scene = sm.SceneMap("cam", areas=(sm.Area("yard", sm.MINE, "yard", LEFT),
+                                          sm.Area("their stairs", sm.WATCH, "other", upper, owner="neighbour"),
+                                          sm.Area("their yard", sm.WATCH, "other", lower, owner="neighbour")),
+                            lines=(RAILING,))
+        track = sm.Track("person", [(0.0, 0.8, 0.4), (0.5, 0.8, 0.6), (1.0, 0.8, 0.4), (1.5, 0.8, 0.6),
+                                    (2.0, 0.8, 0.4)])
+        g = gr.ground_of([track], scene)
+        self.assertEqual(g.on, "neighbour")
+        self.assertTrue(g.off_our_ground)
+
+    def test_too_few_looks_on_the_neighbours_ground_stay_unknown(self) -> None:
+        g = gr.ground_of([walk([0.8, 0.8])], yard_and_neighbour())
+        self.assertEqual(g.on, "")
+
     def test_the_rest_of_a_confirmed_map_is_the_neighbours(self) -> None:
         scene = sm.SceneMap("cam", areas=(sm.Area("yard", sm.MINE, "yard", LEFT),), rest=sm.WATCH,
                             rest_owner="neighbour", confirmed=1.0)

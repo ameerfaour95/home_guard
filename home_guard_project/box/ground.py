@@ -62,7 +62,7 @@ UNKNOWN = Ground()
 
 def ground_of(tracks: Sequence[Any], scene: Any) -> Ground:
     """Where the people of these tracks were, by the camera's scene map (see the module docstring)."""
-    from .tracker import _area_runs, _timed_crossings  # noqa: PLC0415 - the tracker's own inertia
+    from .tracker import ENTRY_LOOKS, _area_runs, _timed_crossings  # noqa: PLC0415 - the tracker's own inertia
 
     if scene is None or not getattr(scene, "informative", False):
         return UNKNOWN
@@ -86,7 +86,10 @@ def ground_of(tracks: Sequence[Any], scene: Any) -> Ground:
             continue
         placed = [scene.place_at((x, y)) for _, x, y in points]
         off = [a for a in placed if a is not None and a.ground in (sm.NEIGHBOUR, sm.PUBLIC)]
-        if runs and len(off) >= WHOLE_SHARE * len(points):
+        # Counted by ground, not by area: a walk through several of the neighbour's areas is still a visit there
+        # (owner, 2026-10-21 09:35 ch2: areas 7, 1, 1, 7 and the neighbour's side - never 3 looks in a row in one
+        # area, so it went out as unknown). The tracker's inertia stays: at least ENTRY_LOOKS looks there.
+        if len(off) >= max(ENTRY_LOOKS.get("person", 1), WHOLE_SHARE * len(points)):
             ons.append(sm.NEIGHBOUR if any(a.ground == sm.NEIGHBOUR for a in off) else sm.PUBLIC)
         else:
             ons.append("")
