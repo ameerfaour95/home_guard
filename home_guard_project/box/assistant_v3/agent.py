@@ -367,7 +367,7 @@ class AssistantV3(OwnerAgentV2):
         cameras_in_play = [c for c in [turn.camera_of(a) for a in und.acts] if c]
         relevant = mem.relevant(turn.text, cameras_in_play, limit=3) if not und.has("question_memory") else \
             mem.relevant(turn.text, [], limit=6, include_types=("person_mark", "activity_rule", "place_fact",
-                                                                  "camera_fact", "vehicle"))
+                                                                  "camera_fact", "vehicle", "presence"))
         if und.has("question_memory"):
             # 2026-10-11 "מה המספר של הרכב של הבעלים": the records that share his words first, then the rest; what
             # is not there is said plainly ("not saved"), never answered from a clip.
@@ -464,6 +464,8 @@ class AssistantV3(OwnerAgentV2):
             return f"סגור, מעכשיו זו '{a.value}'."
         if a.act == "alert_feedback" and turn.plan.done:
             return random.choice(("👍 סגרתי.", "👍"))
+        if a.act == "person_mark" and any(r.tool == "owner_sighting" for r in done) and turn.plan.done:
+            return " ".join(turn.plan.done)           # "רשמתי: מנסור החשמלאי היה פה אתמול והיום ..." (handlers.told_presence)
         return ""
 
     def _task(self, turn: hd.Turn, last: Sequence[str]) -> str:
@@ -737,6 +739,6 @@ def _backing(receipts: Sequence[Any], plan: hd.Plan) -> List[str]:
     tools = {r.tool for r in receipts if getattr(r, "status", "") in (DONE, REQUESTED)}
     if "retag_clip" in tools and not tools & {"mark_known", "camera_fact", "activity"}:
         return ["record_verdict"]                     # "עדכנתי את התיוג" is backed by the tag's receipt
-    memory = bool(tools & {"mark_known", "camera_fact", "activity", "known_vehicle"}) or any(
+    memory = bool(tools & {"mark_known", "camera_fact", "activity", "known_vehicle", "owner_sighting"}) or any(
         d.startswith("מעכשיו:") for d in plan.done)
     return ["mark_known", "camera_fact", "house_expect"] if memory else []

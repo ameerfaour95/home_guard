@@ -126,6 +126,12 @@ def _receipt_line(receipt: Receipt, lang: str, retention_days: float, snapshot: 
             key = "known_vehicle_restored" if d.get("restored_label") else "known_vehicle_removed"
             return t(key, lang, car=what, label=str(d.get("label") or ""), old=str(d.get("restored_label") or ""))
         return t("known_vehicle_saved", lang, car=what, label=str(d.get("label") or ""))
+    if receipt.tool == "owner_sighting":       # who he said was here (owner_sightings.py)
+        from ..owner_sightings import dates_text  # noqa: PLC0415
+
+        key = "owner_sighting_removed" if d.get("removed") else "owner_sighting_saved"
+        return t(key, lang, who=str(d.get("who") or ""), verb=str(d.get("verb") or "היה") if lang == "he" else "كان" if lang == "ar" else "was",
+                 days=dates_text(d.get("first_day"), d.get("last_day"), lang))
     if receipt.tool == "retag_clip":           # a TAG of one clip (🏷️), never a memory (brain/tools.file_tag)
         from .known_memory import tag_line  # noqa: PLC0415
 

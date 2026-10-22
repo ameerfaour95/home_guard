@@ -222,7 +222,7 @@ class UntilTests(unittest.TestCase):
 class PastPresenceTests(unittest.TestCase):
     MANSOUR = {"plate": "1609875", "label": "הרכב של החשמלאי מנסור", "description": "לבן", "camera": "ameer_v2_ch3"}
 
-    def test_was_here_is_a_history_question_not_a_mark(self):
+    def test_was_here_is_kept_as_what_he_told_not_a_mark(self):
         und = Understander({"emotion": "neutral", "acts": [act("person_mark", quote="מנסור החשמלאי היה פה",
                                                                subject="מנסור החשמלאי",
                                                                until_quote="ביומיים האחרונים")]})
@@ -230,6 +230,7 @@ class PastPresenceTests(unittest.TestCase):
         self.assertEqual(out["buttons"], [])
         self.assertEqual(out["marks_after"], [])
         self.assertNotIn("עד איזו שעה", out["text"])
+        self.assertIn("owner_sighting:done", out["receipts"])   # test_assistant_v3_owner_told.py
 
     def test_the_plate_reader_answers_when_his_car_was_here(self):
         seen = dict(JOURNAL[2], time="07:40:00", camera="ameer_v2_ch3", summary="A white car parks by the pergola.",

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import activity_memory as am
+from .. import owner_sightings as osg
 from ..brain import known_memory as km
 from ..brain.receipts import DONE, FAILED
 from ..brain.registry import current_camera
@@ -193,21 +194,41 @@ def _shared(a: str, b: str) -> bool:
     return bool(words(a) & words(b))
 
 
-_PAST_PRESENCE = re.compile(r"(?<![א-ת])(?:היה|היו|הייתה|היתה)\s+(?:פה|כאן)(?![א-ת])|ביומיים האחרונים|בימים האחרונים|"
-                            r"בשבוע האחרון|(?<![א-ת])אתמול(?![א-ת])")
+_PAST_VERB = re.compile(r"(?<![א-ת])(היה|היו|הייתה|היתה)\s+(?:פה|כאן)(?![א-ת])")
+_PAST_PRESENCE = re.compile(_PAST_VERB.pattern + r"|ביומיים האחרונים|בימים האחרונים|בשבוע האחרון|"
+                            r"(?<![א-ת])אתמול(?![א-ת])")
 _NOW_WORDS = re.compile(r"(?<![א-ת])(?:היום|עכשיו|כרגע|עד|מחר)(?![א-ת])")
+_STILL_WORDS = re.compile(r"(?<![א-ת])(?:עכשיו|כרגע|עד|מחר)(?![א-ת])")
+_ASKS = re.compile(r"\?|(?<![א-ת])(?:האם|מתי)(?![א-ת])")
+
+
+def past_presence(words: str) -> Optional["re.Match[str]"]:
+    """"X היה פה ביומיים האחרונים / אתמול / היום": the owner speaks of the PAST, not of who is here from now on.
+    "היום" is the past only with "היה פה"; "עד", "עכשיו", "מחר" are a mark's words."""
+    m = _PAST_PRESENCE.search(words or "")
+    if m is None or _STILL_WORDS.search(words) or (_NOW_WORDS.search(words) and not _PAST_VERB.search(words)):
+        return None
+    return m
 
 
 def person_mark(t: Turn, act: Act, until_words: str = "") -> None:
     who = act.subject or act.quote
     if not who:
         return
-    if not act.repaired and _PAST_PRESENCE.search(t.text) and not _NOW_WORDS.search(t.text):
-        # "מנסור החשמלאי היה פה ביומיים האחרונים" (2026-10-20 10:54) is about the past: a mark (no alert on them
-        # from now) with "עד איזו שעה הם עובדים?" was the wrong answer. It is a question of when he was here.
-        t.und.acts.append(Act(act="question_history", quote=t.text[:120], subject=who, camera="house"))
-        t.plan.trace.append("past presence: a history question, not a mark")
-        return
+    from .acts import quoted  # noqa: PLC0415
+
+    said = act.quote if act.quote and not quoted(act.quote, t.text) else t.text   # a repair: his earlier words
+    past = None if until_words else past_presence(said)
+    if past is not None:
+        if _ASKS.search(said):
+            # "האם מנסור היה פה אתמול?" is his question, never a fact to keep
+            t.und.acts.append(Act(act="question_history", quote=t.text[:120], subject=who, camera="house"))
+            t.plan.trace.append("past presence asked: a history question, not a mark")
+            return
+        # "מנסור החשמלאי היה פה ביומיים האחרונים" (2026-10-20 10:54) is a fact he tells about the past: a mark (no
+        # alert on them from now) with "עד איזו שעה הם עובדים?" saved nothing, and that evening "was he here?" was
+        # answered "no identification" three times. It is kept as what he told (owner_sightings.py).
+        return told_presence(t, act, said, past)
     if act.routine:
         return camera_fact(t, act)
     if km._ONE_OFF.search(f"{who} {act.quote}"):
@@ -313,6 +334,115 @@ def person_mark(t: Turn, act: Act, until_words: str = "") -> None:
         line += f" זה מחליף את הסימון הקודם (עד {olds})."
     t.did(line)
     t.outcome(entry, f"בעל הבית: אלה {who} → נסגרה כרגילה")
+
+
+def _event_span(t: Turn, entry: Dict[str, Any]) -> Tuple[float, float]:
+    """When the people of an alert were there: its session in the event book (opened .. last seen), else its time."""
+    ts = float(entry.get("ts") or 0)
+    book = getattr(t.ctx.services, "events", None)
+    session = None
+    try:
+        session = book.session_of_alert(str(entry.get("ref") or "")) if book is not None else None
+    except Exception as exc:  # noqa: BLE001 - the alert's own time still says it
+        log.warning("v3: the alert's session not read: %s", exc)
+    if not session:
+        return ts, ts
+    start = float(session.get("opened") or ts)
+    end = float(session.get("closed") or session.get("last_active") or ts)
+    return min(start, ts), max(end, ts)
+
+
+def _span_text(start: float, end: float) -> str:
+    return hhmm(start) if hhmm(start) == hhmm(end) else f"{hhmm(start)}–{hhmm(end)}"
+
+
+def told_presence(t: Turn, act: Act, said: str, past: "re.Match[str]") -> None:
+    """Keep what he told about the past - who, the days he said, the alert it was about - with a receipt and Undo
+    (owner_sightings.py). It changes no alert. The receipt line is what the reply says (agent._simple)."""
+    who = act.subject or said[:past.start()].strip() or act.quote
+    verb = (_PAST_VERB.search(said) or past).group(1) or "היה"
+    handle, entry = t.event_of(act)
+    days = osg.told_days(said, t.now) or osg.told_days(act.until_quote, t.now)
+    event_day = dt.datetime.fromtimestamp(float(entry.get("ts") or 0)).date() if entry else None
+    if days is None:
+        today = dt.datetime.fromtimestamp(t.now).date()
+        days = (event_day, event_day) if event_day else (today, today)
+    events: List[Dict[str, Any]] = []
+    camera = ""
+    if entry and days[0] <= event_day <= days[1]:
+        start, end = _event_span(t, entry)
+        camera = t.camera_now(str(entry.get("camera") or ""))
+        events.append({"alert_id": str(entry.get("ref") or ""), "camera": camera, "start": start, "end": end})
+    store = osg.for_services(t.ctx.services)
+    detail: Dict[str, Any] = {"who": who, "first_day": days[0].isoformat(), "last_day": days[1].isoformat(),
+                              "camera": camera, "verb": verb}
+    if store is None:
+        t.plan.trace.append("told presence: no store")
+        return
+    try:
+        rec = store.add(who, said, days[0], days[1], events, verb=verb,
+                        by=str((t.ctx.speaker or {}).get("name") or "owner"), now=t.now)
+    except (OSError, ValueError) as exc:
+        log.warning("v3: what he told was not kept: %s", exc)
+        _issue(t.ctx, "owner_sighting", FAILED, camera or "house", detail, "error")
+        t.plan.trace.append(f"told presence not kept: {exc}")
+        return
+    detail.update(sighting_id=rec["id"], already=bool(rec.get("already")))
+    _issue(t.ctx, "owner_sighting", DONE, camera or "house", detail)
+    line = f"{'כבר רשום אצלי' if rec.get('already') else 'רשמתי'}: {who} {verb} פה {osg.days_text(days[0], days[1], t.now)}"
+    if events:
+        line += f", כולל ההתראה של {_span_text(events[0]['start'], events[0]['end'])} ב{t.name(camera)}"
+        t.outcome(entry, f"בעל הבית: זה {who}")
+    t.did(line + ".")
+    t.plan.notes.append(load("assistant_v3_note_told_presence_saved.prompt"))
+
+
+TOLD_RECENT_SEC = 10 * 60.0
+
+
+def told_presence_evidence(t: Turn) -> bool:
+    """"תגיד מנסור היה פה היום?" / "תבדוק אתמול אם הוא היה פה" / "ב 19.10 הוא לא היה פה? אז מי זה?" (2026-10-20
+    21:21-21:23): what he TOLD about that person is the first evidence, with whether the day he asks about is inside
+    the days he said. The person is named in his words or the acts' subjects, else in his last message's (a "הוא"
+    right after). True when a statement of his was found."""
+    store = osg.for_services(t.ctx.services)
+    if store is None:
+        return False
+    asked = " ".join([t.text] + [a.subject for a in t.und.acts if a.subject])
+    try:
+        rows = store.about(asked, t.now)
+        if not rows:
+            prev = [x for x in t.state.turns[-4:] if isinstance(x, dict) and x.get("kind") not in ("alert", "tag")
+                    and 0 <= t.now - float(x.get("ts") or 0) <= TOLD_RECENT_SEC]
+            words = " ".join(str(a.get("subject") or "") for x in prev[-1:] for a in (x.get("v3") or {}).get("acts", [])
+                             if isinstance(a, dict))
+            rows = store.about(words, t.now) if words.strip() else []
+    except Exception as exc:  # noqa: BLE001 - the journal still answers
+        log.warning("v3: what he told was not read: %s", exc)
+        return False
+    if not rows:
+        return False
+    q = osg.told_days(t.text, t.now) or osg.told_days(" ".join(a.until_quote for a in t.und.acts), t.now)
+    lines = []
+    for r in rows[:3]:
+        first, last = dt.date.fromisoformat(r["first_day"]), dt.date.fromisoformat(r["last_day"])
+        said_at = float(r.get("said_at") or 0)
+        when = (f"היום ב־{hhmm(said_at)}" if dt.datetime.fromtimestamp(said_at).date() ==
+                dt.datetime.fromtimestamp(t.now).date() else f"ב־{dt.datetime.fromtimestamp(said_at):%d.%m %H:%M}")
+        line = (f"בעל הבית אמר לי {when}: \"{r.get('words')}\" — כלומר {r['who']} {r.get('verb') or 'היה'} פה "
+                f"{osg.days_text(first, last, t.now)}")
+        for e in r.get("events") or []:
+            line += f", כולל ההתראה של {_span_text(float(e.get('start') or 0), float(e.get('end') or 0))} " \
+                    f"ב{t.name(t.camera_now(str(e.get('camera') or '')))}"
+        line += "."
+        if q is not None:
+            asked_days = osg.day_word(q[0], t.now) if q[0] == q[1] else osg.days_text(q[0], q[1], t.now)
+            line += (f" {asked_days} בתוך הימים שהוא אמר." if osg.covers(r, q[0], q[1]) else
+                     f" על {asked_days} הוא לא אמר לי כלום.")
+        lines.append(line)
+    t.plan.evidence[:0] = lines
+    t.plan.notes.append(load("assistant_v3_note_told_presence.prompt"))
+    return True
 
 
 ASKED_UNTIL_SEC = 10 * 60.0
@@ -1054,6 +1184,7 @@ HANDLERS = {"place_fact": place_fact, "person_mark": person_mark, "activity_expl
 def prefetch(t: Turn) -> None:
     """The obvious first look, run in code before the writer (one round trip saved): a live question looks at the
     camera named (or every camera); a disputed clip is looked at again."""
+    told = False
     live = t.und.first("question_live")
     if live is not None:
         entry = t.state.resolve(live.event) if live.event else None
@@ -1072,6 +1203,7 @@ def prefetch(t: Turn) -> None:
         # 2026-10-11 09:20 "האם היא עזבה? זה מתועד אצלך?" / "בכניסה הראשית אין תיעוד כזה?": the answer came only from
         # the alerts sent in the chat, while the box's event memory held 08:15 "a woman walks out holding a child
         # ... towards a parked white car" (normal: kept, not sent). What happened is read from the event memory.
+        told = told_presence_evidence(t)        # what he TOLD about the person first (owner_sightings.py)
         history = t.und.first("question_history", "complaint")
         cam = history.camera if history and history.camera and history.camera != "house" else ""
         for line in day_events(t, cam):
@@ -1093,7 +1225,7 @@ def prefetch(t: Turn) -> None:
                                        f"{e.get('observation') or 'בלי תיאור'}")
             t.plan.notes.append("הסבר עכשיו מה רואים בתמונות האלה, מצלמה מצלמה, במשפט או שניים.")
     plate_evidence(t)
-    known_car_history(t)
+    known_car_history(t, told=told)
     for act in t.und.acts:
         if act.look_again:
             handle, entry = t.event_of(act)
@@ -1104,7 +1236,7 @@ def prefetch(t: Turn) -> None:
 CAR_HISTORY_DAYS = 7.0
 
 
-def known_car_history(t: Turn) -> None:
+def known_car_history(t: Turn, told: bool = False) -> None:
     """"מה עם מנסור, הגיע היום?" / "האם מנסור החשמלאי היה פה בשבוע האחרון?" (2026-10-20 10:37-10:55): Mansour's car is
     known by its plate, but the answer came from the alert texts ("no identification of Mansour"), five times. When a
     history question names someone whose car he named, the plate reader's sightings of that car in the journal of
@@ -1157,7 +1289,8 @@ def known_car_history(t: Turn) -> None:
         else:
             t.plan.evidence.append(f"קורא הלוחיות של הקופסה לא זיהה את {name} בשבוע האחרון (הקורא עובד רק ביום ורק "
                                    f"ב{where}). אולי הגיע ברכב אחר או חנה במקום שהקורא לא רואה.")
-    t.plan.notes.append("ענה מהשורה של קורא הלוחיות: מתי ואיפה הרכב שלו זוהה, או שלא זוהה. אל תכתוב מספר מלא.")
+    if not told:                               # what he told about the person answers first (told_presence_evidence)
+        t.plan.notes.append("ענה מהשורה של קורא הלוחיות: מתי ואיפה הרכב שלו זוהה, או שלא זוהה. אל תכתוב מספר מלא.")
 
 
 _PLATE_TALK = re.compile(r"(?<![א-ת])(?:ה|את ה|ב)?(?:מספר|מס['׳]|לוחית|לוחיות)(?![א-ת])|\bplate\b", re.IGNORECASE)

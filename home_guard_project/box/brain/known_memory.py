@@ -317,6 +317,8 @@ def receipt_note(receipt: Any, snapshot: Any = None) -> str:
             if d.get("already"):
                 extra += "; it was already saved"
             return f"{text} ({extra})"
+        if receipt.tool == "owner_sighting" and d.get("who"):
+            return f'{text} ("{d.get("who")}" was here {d.get("first_day")}..{d.get("last_day")}, as the owner said)'
         if receipt.tool == "retag_clip" and d.get("tag"):
             return f'{text} (tag: "{d.get("tag")}")'
     except Exception as exc:  # noqa: BLE001
