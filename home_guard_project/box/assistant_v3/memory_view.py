@@ -14,7 +14,7 @@ person_mark     daily window + end     one question with buttons, only when the 
 activity_rule   inherits a mark        no, when a live mark covers the camera; else "today" said plainly
 preference      timeless               never
 vehicle         timeless               never (known_vehicles.py; the plate read or typed, shown masked)
-presence        30 days after the day  never (owner_sightings.py: "X היה פה אתמול", what he told about the past)
+presence        90 days after the day  never (owner_sightings.py: "X היה פה אתמול", what he told about the past)
 ==============  =====================  ==================================================================
 
 Retrieval is structured first (camera / event scope and validity at the time), then by shared words, at most three

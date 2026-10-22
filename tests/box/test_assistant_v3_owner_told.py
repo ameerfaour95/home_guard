@@ -7,7 +7,7 @@ the answer contradicted him). At 21:21-21:23 "was Mansour here today / yesterday
 answered three times with "no visual identification", from the plate reader. 2026-10-22 the owner: "I asked about
 something from this week and it didn't remember, even though it alerted on it and we talked about it."
 
-Now his statement is kept (who, the days he said, the alert it was about) with a true receipt and Undo, for 30 days
+Now his statement is kept (who, the days he said, the alert it was about) with a true receipt and Undo, for 90 days
 and across restarts, and every later question about that person reads it first.
 """
 import datetime as dt
@@ -94,12 +94,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(second["id"], first["id"])
         self.assertEqual(len(store.all(self.now + 60)), 1)
 
-    def test_kept_two_weeks_and_more_then_gone(self):
+    def test_kept_ninety_days_then_gone(self):
+        # owner, 2026-10-22: the journal's text with his words attached is kept 90 days (clips 30, facts until changed)
         store = os_.store_in(self.dir)
         rec = self.add(store)
         self.assertEqual(len(store.about("מנסור", self.now + 14 * 86400)), 1)
-        self.assertEqual(len(store.about("מנסור", self.now + 29 * 86400)), 1)
-        self.assertEqual(store.about("מנסור", self.now + 32 * 86400), [])
+        self.assertEqual(len(store.about("מנסור", self.now + 60 * 86400)), 1)
+        self.assertEqual(len(store.about("מנסור", self.now + 89 * 86400)), 1)
+        self.assertEqual(store.about("מנסור", self.now + 92 * 86400), [])
         self.assertIsNotNone(store.remove(rec["id"], self.now + 60))
         self.assertEqual(store.about("מנסור", self.now + 120), [])
 

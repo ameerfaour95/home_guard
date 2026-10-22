@@ -14,7 +14,8 @@ first when he asks about that person (assistant_v3/handlers.told_presence_eviden
      "first_day", "last_day" ("YYYY-MM-DD"), "events" ([{"alert_id", "camera", "start", "end"}]), "said_at", "by",
      "removed_at" (0: live)}
 
-- Kept ``KEEP_DAYS`` after the last day he spoke of (the owner asks about "this week"; the journal keeps 30 days).
+- Kept ``KEEP_DAYS`` (90) after the last day he spoke of: owner rule 2026-10-22, the journal's text with his words
+  attached is kept 90 days (video clips 30; his facts about people, cars, places and the house until he changes them).
 - Found by name: the content words of the question against the record's ``who`` (a crude Hebrew stem, prefix letters
   off), never by a model, never by a pronoun alone.
 - Writes are atomic (temp file, fsync, replace) under a lock, like known_vehicles.json; a broken file reads as empty
@@ -35,7 +36,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 log = logging.getLogger("box.owner_sightings")
 
 FILE_NAME = "owner_sightings.json"
-KEEP_DAYS = 30.0
+KEEP_DAYS = 90.0
 WHO_CHARS = 80
 WORDS_CHARS = 300
 
