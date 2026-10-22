@@ -556,7 +556,8 @@ class OwnerAssistant:
     feedback_dir: str = ""
     archive_dir: str = PRODUCTION_ARCHIVE_DIR   # the upload moves answers here, one folder per site
     video_wait: float = VIDEO_WAIT_SEC
-    # Alerts waiting for their video (alert id -> what send_alert was given), so alert and clip are one message.
+    # Alerts waiting for their video (alert id -> what send_alert was given), so alert and clip are one message;
+    # other messages held the same way (hold: key -> {"send": ...}).
     _held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     _held_lock: Any = field(default_factory=threading.Lock)
 
@@ -639,10 +640,42 @@ class OwnerAssistant:
             return False
         with self._held_lock:
             held = self._held.get(str(alert_id))
-            if held is None:
+            if held is None or "send" in held:
                 return False
             held["text"] = str(text)
             return True
+
+    def hold(self, key: str, send: Callable[[str], Dict[str, Any]]) -> bool:
+        """Hold a message that is not an alert until its clip is written, like an alert (:meth:`send_alert`): the
+        day activity line (owner, 2026-10-22: "the alert is sent as a photo instead of video"). *send(video)* sends
+        it and returns its result; it is called once, with the clip's path from :meth:`release`, or with ``""``
+        after ``video_wait`` seconds (then it goes out with its picture). False when it is not held (no *key*, dry
+        run, already held, no timer): the caller sends it its own way now. Never raises."""
+        try:
+            if not key or self.cfg.dry_run or not self.cfg.enabled or not callable(send):
+                return False
+            with self._held_lock:
+                if key in self._held:
+                    return False
+                self._held[key] = {"send": send}
+            try:
+                timer = threading.Timer(self.video_wait, self._release, args=(key, ""))
+                timer.daemon = True
+                timer.start()
+            except Exception:  # noqa: BLE001 - not held after all: the caller sends it now
+                with self._held_lock:
+                    self._held.pop(key, None)
+                raise
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Message %s not held for its video (%s); sending it now", key, exc)
+            return False
+
+    def release(self, key: str, video: str) -> Optional[Dict[str, Any]]:
+        """The clip of a message held by :meth:`hold` is written (*video*, ``""`` when it could not be): send it
+        now. None when nothing waits under *key* (already sent with its picture, or never held): unlike an alert's
+        :meth:`send_clip`, no late video follows, so a quiet day line stays one message. Never raises."""
+        return self._release(key, video)
 
     def _deliver(self, alert: Dict[str, Any], text: str, image: Optional[bytes], silent: bool, lang: str,
                  video: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -661,7 +694,10 @@ class OwnerAssistant:
             if held is None:
                 return None
             if not video:
-                log.info("Alert %s goes out without its video", alert_id)
+                log.info("%s %s goes out without its video", "Message" if "send" in held else "Alert", alert_id)
+            if "send" in held:                       # a held message that is not an alert (hold)
+                res = held["send"](video)
+                return res if isinstance(res, dict) else {"sent": False, "error": "no result"}
             res = self._deliver(held["alert"], held["text"], held["image"], held["silent"], held["lang"], video or None,
                                 reply_to=held.get("reply_to"))
             if not res.get("sent"):

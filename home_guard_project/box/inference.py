@@ -2958,13 +2958,38 @@ def _day_activity_look(camera: str, alert_ts: float, label: str, people: int, su
         image = frame_to_jpeg_bytes(snapshot) if snapshot is not None else b""
         ref = {"alert_id": alert_id, "camera": camera, "summary": summary, "label": "normal", "ts": alert_ts,
                "day_thread": step.thread["id"]}
-        sent = _send_day_line(text, box_settings, env, image=image, markup=markup, reply_to=reply_to,
-                              assistant=assistant, ref=ref)
-        if sent is not None:
-            store.sent(step.thread["id"], step.action, people, alert_ts, *sent)
-        log.info("[%s] day activity %s: %s -> %s", camera, step.action, text.replace("\n", " / "),
-                 "sent" if sent is not None else "NOT sent")
-        out.update(sent=sent is not None, text=text)
+        thread_id, action = step.thread["id"], step.action
+        out.update(text=text)
+
+        def deliver(video: str = "") -> Dict[str, Any]:
+            # Once, now or when its clip is written: the delivered message id is what the thread replies to and
+            # what its buttons answer for, so it is filed only here. Never raises.
+            try:
+                sent = _send_day_line(text, box_settings, env, image=image, markup=markup, reply_to=reply_to,
+                                      assistant=assistant, ref=ref, video=video)
+                if sent is not None:
+                    store.sent(thread_id, action, people, alert_ts, *sent)
+                else:
+                    store.not_sent(thread_id)
+                log.info("[%s] day activity %s: %s -> %s", camera, action, text.replace("\n", " / "),
+                         "sent" if sent is not None else "NOT sent")
+                out.update(sent=sent is not None)
+                return {"sent": sent is not None}
+            except Exception as exc:  # noqa: BLE001 - runs on the clip writer's or a timer's thread too
+                log.warning("[%s] day activity %s not sent: %s", camera, action, exc)
+                return {"sent": False, "error": str(exc)}
+
+        # Owner, 2026-10-22: "the alert is sent as a photo instead of video". A message with a picture waits for
+        # its clip like the alerts (OwnerAssistant.hold, VIDEO_WAIT_SEC); the clip writer releases it (_save_clip).
+        # Without a clip job (job None) no clip comes: it goes out now.
+        hold = getattr(assistant, "hold", None) if image and job is not None else None
+        if callable(hold):
+            store.on_way(thread_id, action, alert_ts)
+            if hold(alert_id, deliver):
+                log.info("[%s] day activity %s waits for its video", camera, action)
+                out.update(held=True, sent=True)       # on its way; deliver() says whether it arrived
+                return out
+        deliver("")
         return out
     except Exception as exc:  # noqa: BLE001 - the alert stays kept in the event
         log.warning("[%s] day activity not handled: %s", camera, exc)
@@ -2977,16 +3002,24 @@ def _clock_hhmm(ts: float) -> str:
 
 def _send_day_line(text: str, box_settings: Dict[str, Any], env: Dict[str, str], image: bytes = b"",
                    markup: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None, assistant: Any = None,
-                   ref: Optional[Dict[str, Any]] = None) -> Optional[Tuple[str, int]]:
-    """Send one day activity message without a sound (with the photo when there is one). Each delivered message is
-    filed with the assistant (a reply to it is about that clip and that activity) and noted in its chat. Returns
-    the first ``(chat_id, message_id)``, or None when nothing was delivered."""
+                   ref: Optional[Dict[str, Any]] = None, video: str = "") -> Optional[Tuple[str, int]]:
+    """Send one day activity message without a sound: the clip *video* with the text as its caption when there is
+    one (2026-10-22), else the photo when there is one, else the text. A chat the video does not reach gets the
+    photo. Each delivered message is filed with the assistant (a reply to it is about that clip and that activity)
+    and noted in its chat. Returns the first ``(chat_id, message_id)``, or None when nothing was delivered."""
     from . import telegram_notify  # noqa: PLC0415
+    from .telegram_agent import CAPTION_LIMIT  # noqa: PLC0415
 
     cfg = telegram_notify.load_telegram_config(box_settings, env)
     extra = {"reply_to": reply_to} if reply_to else {}
-    res = (telegram_notify.send_photo(cfg, image, text, silent=True, reply_markup=markup, **extra) if image else
-           telegram_notify.send_message(cfg, text, silent=True, reply_markup=markup, **extra))
+    caption = text[:CAPTION_LIMIT]
+    if video:
+        res = telegram_notify.send_video(cfg, video, caption, silent=True, reply_markup=markup, image=image, **extra)
+        as_video = any(r.get("ok") and r.get("video") for r in (res.get("results") or []) if isinstance(r, dict))
+        log.info("day activity message %s", "went out as its video" if as_video else "did not go out as its video")
+    else:
+        res = (telegram_notify.send_photo(cfg, image, caption, silent=True, reply_markup=markup, **extra) if image
+               else telegram_notify.send_message(cfg, text, silent=True, reply_markup=markup, **extra))
     if not (isinstance(res, dict) and res.get("sent")):
         return None
     first = _first_message(res)
@@ -3775,6 +3808,12 @@ def _save_clip(job: AlertJob, frames: List[Any], production_dir: str, training_d
                                       silent=bool(alert.get("silent")))
             log.info("[%s] video %s", job.camera, "sent" if res.get("sent") else f"not sent: {res}")
             _record_held_message(job, assistant)
+        elif (assistant is not None and not job.false_positive and not job.paused
+              and (alert.get("day_activity") or {}).get("held")):
+            # A kept-quiet look whose day activity message waits for this video (2026-10-22): one message, the clip.
+            res = assistant.release(job.stem, clip_file(production_dir, meta) if meta else "")
+            log.info("[%s] day activity video %s", job.camera,
+                     "released" if res is not None else "not sent: its message already went out with the photo")
     except Exception as exc:  # noqa: BLE001
         log.warning("[%s] could not save the clip %s: %s", job.camera, job.stem, exc)
 
