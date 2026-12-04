@@ -50,7 +50,7 @@ log = logging.getLogger("box.brain.agent")
 
 FAST, BIG = "fast", "big"
 UNDOABLE = ("pause_alerts", "set_camera_active", "change_setting", "set_alert_types", "set_sensitivity", "set_alias",
-            "house_state", "house_expect", "house_cancel", "camera_fact", "known_vehicle")
+            "house_state", "house_expect", "house_cancel", "camera_fact", "known_vehicle", "owner_sighting")
 
 
 def _finite(value: Any) -> float:
@@ -1708,6 +1708,17 @@ class OwnerAgentV2:
             back = store.restore(str(d.get("replaced_id") or "")) if d.get("replaced_id") else None
             _issue(ctx, "known_vehicle", DONE, r.target, dict(base, removed=True,
                                                               restored_label=str((back or {}).get("label") or "")))
+        elif r.tool == "owner_sighting":        # who he said was here (assistant_v3/handlers.told_presence)
+            from ..owner_sightings import for_services as sightings  # noqa: PLC0415
+
+            store = sightings(self.services)
+            if store is None:
+                raise ValueError("what the owner told is not available")
+            if store.remove(str(d.get("sighting_id") or ""), now=now) is None:
+                raise _ChangedSince()
+            _issue(ctx, "owner_sighting", DONE, r.target,
+                   {k: d.get(k) for k in ("who", "first_day", "last_day", "verb", "sighting_id")}
+                   | {"undo_of": "owner_sighting", "removed": True})
         elif r.tool == "camera_fact":
             from .tools import profiles_for  # noqa: PLC0415
 

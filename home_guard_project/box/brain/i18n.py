@@ -385,6 +385,12 @@ TEMPLATES: Dict[str, Dict[str, str]] = {
     "known_vehicle_restored": {"en": "Back to: {car} = {old}.", "he": "החזרתי: {car} = {old}.",
                                "ar": "أعدت: {car} = {old}."},
     "what_known_vehicle": {"en": "saving the car", "he": "שמירת הרכב", "ar": "حفظ السيارة"},
+    # -- who the owner said was here (owner_sighting; owner_sightings.py, assistant_v3/handlers.told_presence) -------
+    "owner_sighting_saved": {"en": "Noted: {who} {verb} here {days}.", "he": "רשמתי: {who} {verb} פה {days}.",
+                             "ar": "سجلت: {who} {verb} هنا {days}."},
+    "owner_sighting_removed": {"en": "Forgotten: {who} {verb} here {days}.", "he": "מחקתי: {who} {verb} פה {days}.",
+                               "ar": "حذفت: {who} {verb} هنا {days}."},
+    "what_owner_sighting": {"en": "noting who was here", "he": "רישום מי שהיה פה", "ar": "تسجيل من كان هنا"},
     "what_camera_fact": {"en": "saving what you taught about the camera", "he": "שמירת מה שלימדת על המצלמה",
                          "ar": "حفظ ما علمتني عن الكاميرا"},
     # -- "which video are you talking about?" (the event being discussed, answered in code) ----------------------

@@ -14,6 +14,7 @@ person_mark     daily window + end     one question with buttons, only when the 
 activity_rule   inherits a mark        no, when a live mark covers the camera; else "today" said plainly
 preference      timeless               never
 vehicle         timeless               never (known_vehicles.py; the plate read or typed, shown masked)
+presence        90 days after the day  never (owner_sightings.py: "X היה פה אתמול", what he told about the past)
 ==============  =====================  ==================================================================
 
 Retrieval is structured first (camera / event scope and validity at the time), then by shared words, at most three
@@ -44,7 +45,7 @@ MAX_PREFS = 12
 @dataclass
 class Record:
     id: str
-    type: str                  # place_fact | camera_fact | person_mark | activity_rule | preference | vehicle
+    type: str                  # place_fact | camera_fact | person_mark | activity_rule | preference | vehicle | presence
     text: str                  # the owner's words / the subject
     cameras: List[str] = field(default_factory=list)   # [] = the whole house
     daily: str = ""            # "07:00-18:00"
@@ -61,7 +62,8 @@ class Record:
             day = "" if same_day else km.day_text(self.until, lang) + " "
             when += f" · עד {day}{dt.datetime.fromtimestamp(self.until).strftime('%H:%M')}"
         kind = {"place_fact": "מקום", "camera_fact": "עובדה", "person_mark": "אנשים מוכרים",
-                "activity_rule": "פעולה מוסברת", "preference": "העדפה", "vehicle": "רכב מוכר"}.get(self.type, self.type)
+                "activity_rule": "פעולה מוסברת", "preference": "העדפה", "vehicle": "רכב מוכר",
+                "presence": "מה שסיפר"}.get(self.type, self.type)
         return f"{self.id} [{kind}] {self.text} · {where}{when}"
 
 
@@ -123,6 +125,19 @@ class MemoryView:
             cars = []
         for i, car in enumerate(cars):           # the plate masked: the writer never sees a full number
             out.append(Record(f"V{i + 1}", "vehicle", masked_line(car), [], "", 0.0, {"vehicle_id": car.get("id")}))
+        try:
+            from ..owner_sightings import days_text, for_services as sightings  # noqa: PLC0415
+
+            store = sightings(self.services)
+            told = store.all(self.now) if store is not None else []
+        except Exception:  # noqa: BLE001
+            told = []
+        for i, r in enumerate(told):             # who he said was here, and when (never an alert rule)
+            first, last = dt.date.fromisoformat(r["first_day"]), dt.date.fromisoformat(r["last_day"])
+            out.append(Record(f"T{i + 1}", "presence", f"{r['who']} {r.get('verb') or 'היה'} פה "
+                                                       f"{days_text(first, last, self.now)}",
+                              list(dict.fromkeys(str(e.get("camera") or "") for e in r.get("events") or []
+                                                 if e.get("camera"))), "", 0.0, {"sighting_id": r["id"]}))
         for key, value in sorted((self.state.prefs or {}).items()):
             if key.startswith(PREF_PREFIX) and isinstance(value, str):
                 out.append(Record(f"P{key[len(PREF_PREFIX):]}", "preference", value))
@@ -130,7 +145,7 @@ class MemoryView:
 
     def relevant(self, text: str, cameras: Sequence[str], limit: int = 3,
                  include_types: Sequence[str] = ("person_mark", "activity_rule", "place_fact", "camera_fact",
-                                                 "vehicle")) -> List[Record]:
+                                                 "vehicle", "presence")) -> List[Record]:
         """At most *limit* records that touch THIS message: same camera (or the whole house when a camera is in
         play) and/or shared words, ranked by both. Preferences are not here (they are always applied)."""
         mine = words(text)
