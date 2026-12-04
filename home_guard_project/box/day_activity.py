@@ -53,6 +53,7 @@ KEEP_EVENTS = 60               # alert ids kept per thread
 RENAME_QUIET_SEC = 30 * 60.0   # no new name within this long after he read a "left" / "came back" line with the old one
 KEEP_NOTES = 6                 # the latest observations kept per thread, for a better name later
 OWNER_WORDS_MAX = 8            # "תפסיק לעדכן על העובדים" is short; a longer message goes to the assistant as usual
+ON_WAY_SEC = 3 * 60.0          # a line waiting for its video (VIDEO_WAIT_SEC) stops holding back a twin after this
 
 ASK, CAME_BACK, MORE, LEFT, QUIET = "ask", "came_back", "more_people", "left", "quiet"
 
@@ -190,6 +191,9 @@ class DayActivity:
         self.model_calls = 0
         self._dirty = False
         self._saved_at = 0.0
+        # Lines waiting for their video (2026-10-22), not in the file: thread id -> (action, since). A twin of one
+        # (a neighbour camera's event while the question waits) is quiet: the waiting line says it.
+        self._on_way: Dict[str, Any] = {}
         self._load()
 
     # ---------- the file ----------
@@ -438,7 +442,10 @@ class DayActivity:
                 t.follow, t.follow_by = False, "mark"
         self._dirty = True
         step: Step
-        if t.follow is None and not t.asked_at:
+        waiting = self._waiting(t.id, ts)
+        if t.follow is None and not t.asked_at and waiting == ASK:
+            step = Step(QUIET, asdict(t), "the question is on its way (waiting for its video)")
+        elif t.follow is None and not t.asked_at:
             step = Step(ASK, asdict(t), "the question did not reach him yet: asked again")
         elif t.follow is not True:
             why = ("he said log only" if t.follow is False and t.follow_by != "mark" else
@@ -447,6 +454,8 @@ class DayActivity:
         elif not was_present:
             t.came_back_at = float(ts)
             step = Step(CAME_BACK, asdict(t), f"he follows it; it came back (gone since {_clock(t.left_at)})")
+        elif people >= t.people_told + MORE_PEOPLE and waiting == MORE:
+            step = Step(QUIET, asdict(t), f"he follows it; {people} people, the line about more is on its way")
         elif people >= t.people_told + MORE_PEOPLE:
             step = Step(MORE, asdict(t), f"he follows it; {people} people, he was told about {t.people_told}")
         else:
@@ -457,10 +466,26 @@ class DayActivity:
         return step
 
     # ---------- after a send ----------
+    def on_way(self, thread_id: str, action: str, ts: float) -> None:
+        """*action*'s message waits for its video (inference holds it with the assistant): until :meth:`sent` or
+        :meth:`not_sent`, the same action on this thread is quiet."""
+        with self._lock:
+            self._on_way[str(thread_id)] = (str(action), float(ts))
+
+    def not_sent(self, thread_id: str) -> None:
+        """The waiting message did not reach him: the next event may send it again."""
+        with self._lock:
+            self._on_way.pop(str(thread_id), None)
+
+    def _waiting(self, thread_id: str, ts: float) -> str:
+        action, since = self._on_way.get(thread_id) or ("", 0.0)
+        return action if abs(float(ts) - since) < ON_WAY_SEC else ""
+
     def sent(self, thread_id: str, action: str, people: int, ts: float, chat_id: Any = None,
              message_id: Any = None) -> None:
         """*action*'s message reached the owner (call only after a successful delivery)."""
         with self._lock:
+            self._on_way.pop(str(thread_id), None)
             t = self.find(thread_id)
             if t is None:
                 return

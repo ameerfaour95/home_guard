@@ -74,6 +74,7 @@ TAG_WAIT_SEC = 86400.0     # how long "Other…" waits for the owner's words, as
 # a question, a complaint or a command goes to the assistant while the wait stays open.
 TAG_IMPLICIT_SEC = 180.0
 CALLBACK_DATA_LIMIT = 64  # Telegram refuses a button whose callback data is longer (bytes)
+WITHOUT_VIDEO_KEPT = 200   # held messages sent with their picture, remembered for their late clip
 VIDEO_WAIT_SEC = 60.0  # an alert waits this long for its video; then it goes out with the picture
 # 2026-10-09 12:47-12:48: a 40 s "מה קורה" turn held the inbox; the owner's ✏️ taps waited unanswered (no spinner
 # stop, Telegram then refused the late answers with 400) and each one asked again. Now: the same button on the same
@@ -556,9 +557,12 @@ class OwnerAssistant:
     feedback_dir: str = ""
     archive_dir: str = PRODUCTION_ARCHIVE_DIR   # the upload moves answers here, one folder per site
     video_wait: float = VIDEO_WAIT_SEC
-    # Alerts waiting for their video (alert id -> what send_alert was given), so alert and clip are one message.
+    # Alerts waiting for their video (alert id -> what send_alert was given), so alert and clip are one message;
+    # other messages held the same way (hold: key -> {"send": ...}).
     _held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     _held_lock: Any = field(default_factory=threading.Lock)
+    # Held messages (hold) that went out with their picture, no clip in time: release() sends the clip under them.
+    _without_video: Dict[str, float] = field(default_factory=dict)
 
     def answered(self, alert_id: str) -> bool:
         """True once the owner answered *alert_id*: seen by the inbox in this run, or saved in the live folder or
@@ -639,10 +643,55 @@ class OwnerAssistant:
             return False
         with self._held_lock:
             held = self._held.get(str(alert_id))
-            if held is None:
+            if held is None or "send" in held:
                 return False
             held["text"] = str(text)
             return True
+
+    def hold(self, key: str, send: Callable[[str], Dict[str, Any]]) -> bool:
+        """Hold a message that is not an alert until its clip is written, like an alert (:meth:`send_alert`): the
+        day activity line (owner, 2026-10-22: "the alert is sent as a photo instead of video"). *send(video)* sends
+        it and returns its result; it is called once, with the clip's path from :meth:`release`, or with ``""``
+        after ``video_wait`` seconds (then it goes out with its picture). False when it is not held (no *key*, dry
+        run, already held, no timer): the caller sends it its own way now. Never raises."""
+        try:
+            if not key or self.cfg.dry_run or not self.cfg.enabled or not callable(send):
+                return False
+            with self._held_lock:
+                if key in self._held:
+                    return False
+                self._held[key] = {"send": send}
+            try:
+                timer = threading.Timer(self.video_wait, self._release, args=(key, ""))
+                timer.daemon = True
+                timer.start()
+            except Exception:  # noqa: BLE001 - not held after all: the caller sends it now
+                with self._held_lock:
+                    self._held.pop(key, None)
+                raise
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Message %s not held for its video (%s); sending it now", key, exc)
+            return False
+
+    def release(self, key: str, video: str, silent: bool = True) -> Optional[Dict[str, Any]]:
+        """The clip of a message held by :meth:`hold` is written (*video*, ``""`` when it could not be): send it
+        now. A message that already went out with its picture (no clip within ``video_wait``) gets the clip as a
+        reply under it, like an alert (:meth:`send_clip`; owner, 2026-10-22: "never a photo alone"), without a
+        sound when *silent*. None when there is neither a held message nor a clip. Never raises."""
+        released = self._release(key, video)
+        if released is not None or not video:
+            return released
+        with self._held_lock:
+            late = self._without_video.pop(key, None) is not None
+        if not late:
+            return None                              # never held, or it already went out as its video
+        try:
+            return send_clip(self.cfg, self.index, key, video, post_multipart=telegram_notify._http_post_multipart,
+                             feed=self.feed, silent=silent)
+        except Exception as exc:  # noqa: BLE001 - runs on the clip writer's thread
+            log.warning("Late video of %s not sent: %s", key, exc)
+            return {"sent": False, "error": str(exc)}
 
     def _deliver(self, alert: Dict[str, Any], text: str, image: Optional[bytes], silent: bool, lang: str,
                  video: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -661,7 +710,15 @@ class OwnerAssistant:
             if held is None:
                 return None
             if not video:
-                log.info("Alert %s goes out without its video", alert_id)
+                log.info("%s %s goes out without its video", "Message" if "send" in held else "Alert", alert_id)
+            if "send" in held:                       # a held message that is not an alert (hold)
+                if not video:
+                    with self._held_lock:
+                        self._without_video[alert_id] = time.time()
+                        for old in list(self._without_video)[:-WITHOUT_VIDEO_KEPT]:
+                            self._without_video.pop(old, None)
+                res = held["send"](video)
+                return res if isinstance(res, dict) else {"sent": False, "error": "no result"}
             res = self._deliver(held["alert"], held["text"], held["image"], held["silent"], held["lang"], video or None,
                                 reply_to=held.get("reply_to"))
             if not res.get("sent"):

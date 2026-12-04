@@ -161,6 +161,60 @@ def send_photo(cfg: TelegramConfig, image_bytes: bytes, caption: str = "", *,
     return {"sent": any(r["ok"] for r in results), "results": results}
 
 
+def send_video(cfg: TelegramConfig, video_path: str, caption: str = "", *, silent: bool = False,
+               reply_markup: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None,
+               image: bytes = b"") -> Dict[str, Any]:
+    """Send the clip at *video_path* with *caption* and its buttons to every chat. Never raises.
+
+    The day activity message goes out as its video, like the alerts (owner, 2026-10-22: "the alert is sent as a photo
+    instead of video"). A chat the video does not reach (the file unreadable, Telegram refused it, too big) gets
+    *image* as a photo instead, with the same caption and buttons. With *reply_to* (an event's first message) it is
+    a reply in that thread. Each chat's result carries the ``message_id`` Telegram gave it and whether it was the
+    ``video``."""
+    if cfg.dry_run or not cfg.enabled:
+        reason = "dry_run" if cfg.dry_run else "not_configured"
+        log.info("Telegram video not sent (%s): %s", reason, caption)
+        return {"sent": False, "reason": reason}
+    clip = None
+    try:
+        with open(video_path, "rb") as f:
+            clip = (os.path.basename(video_path), f.read(), "video/mp4")
+    except (OSError, TypeError) as exc:
+        log.warning("Video not readable (%s); sending the photo", exc)
+    results = []
+    for chat_id in cfg.chat_ids:
+        fields = {"chat_id": chat_id, "caption": caption, **_notification_fields(silent, reply_markup),
+                  **reply_fields(chat_id, reply_to)}
+        resp = None
+        if clip is not None:
+            try:
+                resp = _http_post_multipart(cfg.bot_token, "sendVideo", {**fields, "supports_streaming": "true"},
+                                            {"video": clip}, timeout=120.0)
+                if not resp.get("ok"):
+                    log.warning("Telegram sendVideo not ok for %s (%s); sending the photo", chat_id,
+                                resp.get("description"))
+                    resp = None
+            except (urllib.error.URLError, OSError) as exc:
+                log.warning("Telegram video failed for %s (%s); sending the photo", chat_id, exc)
+                resp = None
+        video = resp is not None
+        try:
+            if resp is None and image:
+                resp = _http_post_multipart(cfg.bot_token, "sendPhoto", fields,
+                                            {"photo": ("alert.jpg", image, "image/jpeg")})
+            if resp is None:
+                results.append({"chat_id": chat_id, "ok": False, "error": "no video and no photo", "video": False})
+                continue
+            ok = bool(resp.get("ok"))
+            results.append({"chat_id": chat_id, "ok": ok, "message_id": _message_id(resp), "video": video})
+            if not ok:
+                log.warning("Telegram sendPhoto not ok for %s: %s", chat_id, resp.get("description"))
+        except (urllib.error.URLError, OSError) as exc:
+            log.warning("Telegram photo failed for %s: %s", chat_id, exc)
+            results.append({"chat_id": chat_id, "ok": False, "error": str(exc), "video": False})
+    return {"sent": any(r["ok"] for r in results), "results": results}
+
+
 def send_message(cfg: TelegramConfig, text: str, *, silent: bool = False,
                  reply_markup: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Send *text* to every configured chat. Never raises; returns a status dict.

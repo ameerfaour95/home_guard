@@ -25,6 +25,13 @@ CLIP_FPS = 5.0          # frames kept per second, per camera
 PRE_SECONDS = 4.0       # how much before the alert goes into the clip
 POST_SECONDS = 6.0      # and how much after it
 JPEG_QUALITY = 80
+# The owner's video in Telegram (owner, 2026-10-22): from OWNER_PRE_SEC before the trigger until the person left the
+# view (no person seen for OWNER_GONE_SEC), at most OWNER_MAX_SEC in all. Never shorter than the AI's own window after
+# the trigger. The AI's window above (PRE/POST, the collector's clip.seconds) and the clips saved from it are untouched:
+# the crop the AI sees is the training crop (VLM crop parity).
+OWNER_PRE_SEC = 3.0
+OWNER_MAX_SEC = 15.0
+OWNER_GONE_SEC = 2.0
 
 
 class ClipRing:
@@ -49,6 +56,73 @@ class ClipRing:
     def between(self, start: float, end: float) -> List[Tuple[float, bytes]]:
         with self._lock:
             return [(ts, data) for ts, data in self._frames if start <= ts <= end]
+
+
+def owner_clip_end(trigger: float, ai_end: float, now: float, last_person: Optional[float],
+                   last_look: Optional[float]) -> Optional[float]:
+    """When the owner's video of the alert at *trigger* ends, or None while the person may still be in view.
+
+    *ai_end* is the end of the AI's own window; *last_person* the last detector look with a person since
+    ``trigger - OWNER_PRE_SEC`` and *last_look* the camera's latest look (None: no tracker data). The person left
+    once a look came OWNER_GONE_SEC after the last one with them: the video ends there (showing them gone). No person
+    at all: the AI's window end. Someone who stays: ``trigger - OWNER_PRE_SEC + OWNER_MAX_SEC``."""
+    cap = trigger - OWNER_PRE_SEC + OWNER_MAX_SEC
+    if last_person is None or last_person < trigger - OWNER_PRE_SEC:
+        return min(ai_end, cap)
+    gone = last_person + OWNER_GONE_SEC
+    if last_look is not None and last_look >= gone:
+        return min(max(gone, ai_end), cap)
+    return cap if now >= cap else None
+
+
+def _write_frames(path: str, frames: Sequence[Tuple[float, Any]], fps: float) -> Optional[Tuple[int, int, int]]:
+    """Write *frames* (decoded pictures or JPEG bytes) to *path* as mp4v at *fps*: ``(written, width, height)``, or
+    None when no picture could be written."""
+    import cv2  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    writer = None
+    written = width = height = 0
+    for _, data in frames:
+        if data is None:
+            continue
+        image = data if isinstance(data, np.ndarray) else cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            continue
+        if writer is None:
+            height, width = image.shape[:2]
+            writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+            if not writer.isOpened():
+                log.warning("could not open a video writer for %s", path)
+                return None
+        elif image.shape[:2] != (height, width):
+            image = cv2.resize(image, (width, height))
+        writer.write(image)
+        written += 1
+    if writer is None:
+        return None
+    writer.release()
+    return written, width, height
+
+
+def write_video(path: str, frames: Sequence[Tuple[float, Any]], fps: Optional[float] = None,
+                h264: bool = True) -> bool:
+    """Write *frames* as a video at *path* (H.264 when ffmpeg is on the box), with no meta: the owner's video that
+    only goes to Telegram. False when nothing was written. Never raises."""
+    try:
+        if not frames:
+            return False
+        if not fps:
+            duration = max(float(frames[-1][0]) - float(frames[0][0]), 1e-3)
+            fps = max(1.0, round((len(frames) - 1) / duration, 1)) if len(frames) > 1 else 1.0
+        if _write_frames(path, frames, float(fps)) is None:
+            return False
+        if h264:
+            _to_h264(path)
+        return True
+    except Exception as exc:  # noqa: BLE001 - the saved clip goes instead
+        log.warning("Owner video %s not written: %s", path, exc)
+        return False
 
 
 def encode_frame(frame_bgr: Any) -> bytes:
@@ -229,9 +303,6 @@ def write_alert_clip(
     ``vlm_crops/`` and its raw answer to ``responses/``, named after the clip
     so they travel with it, and the meta carries ``model_response``.
     """
-    import cv2  # noqa: PLC0415
-    import numpy as np  # noqa: PLC0415
-
     if not frames:
         log.warning("[%s] no frames to save for %s", camera, stem)
         return None
@@ -246,25 +317,11 @@ def write_alert_clip(
     duration = max(end_ts - start_ts, 1e-3)
     if fps is None:
         fps = max(1.0, round((len(frames) - 1) / duration, 1)) if len(frames) > 1 else 1.0
-    writer = None
-    written = 0
-    for _, data in frames:
-        image = data if isinstance(data, np.ndarray) else cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if image is None:
-            continue
-        if writer is None:
-            height, width = image.shape[:2]
-            writer = cv2.VideoWriter(clip_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
-            if not writer.isOpened():
-                log.warning("[%s] could not open a video writer for %s", camera, clip_path)
-                return None
-        elif image.shape[:2] != (height, width):
-            image = cv2.resize(image, (width, height))
-        writer.write(image)
-        written += 1
-    if writer is None:
+    wrote = _write_frames(clip_path, frames, fps)
+    if wrote is None:
+        log.warning("[%s] no video written for %s", camera, clip_path)
         return None
-    writer.release()
+    written, width, height = wrote
     codec = "h264" if h264 and _to_h264(clip_path) else "mp4v"
 
     local = lambda ts: dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731

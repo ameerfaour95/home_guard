@@ -2277,7 +2277,9 @@ def _start_due_alerts(pending: List[AlertJob], now: float, cfg: Any, detector: A
                                   args=(backend, box_settings, env, settings, job.camera, frames,
                                         assistant, job, status, job.alert_on), daemon=True)
         thread.start()
-        threading.Thread(target=_save_clip, args=(job, clip, production_dir, training_dir, assistant),
+        # The clip writer also reads the owner's longer video from the camera's stream (_owner_frames).
+        threading.Thread(target=_save_clip, args=(job, clip, production_dir, training_dir, assistant,
+                                                  getattr(streams[job.camera], "sub_cap", None), trackers),
                          daemon=True).start()
         return thread
     return None
@@ -2958,13 +2960,38 @@ def _day_activity_look(camera: str, alert_ts: float, label: str, people: int, su
         image = frame_to_jpeg_bytes(snapshot) if snapshot is not None else b""
         ref = {"alert_id": alert_id, "camera": camera, "summary": summary, "label": "normal", "ts": alert_ts,
                "day_thread": step.thread["id"]}
-        sent = _send_day_line(text, box_settings, env, image=image, markup=markup, reply_to=reply_to,
-                              assistant=assistant, ref=ref)
-        if sent is not None:
-            store.sent(step.thread["id"], step.action, people, alert_ts, *sent)
-        log.info("[%s] day activity %s: %s -> %s", camera, step.action, text.replace("\n", " / "),
-                 "sent" if sent is not None else "NOT sent")
-        out.update(sent=sent is not None, text=text)
+        thread_id, action = step.thread["id"], step.action
+        out.update(text=text)
+
+        def deliver(video: str = "") -> Dict[str, Any]:
+            # Once, now or when its clip is written: the delivered message id is what the thread replies to and
+            # what its buttons answer for, so it is filed only here. Never raises.
+            try:
+                sent = _send_day_line(text, box_settings, env, image=image, markup=markup, reply_to=reply_to,
+                                      assistant=assistant, ref=ref, video=video)
+                if sent is not None:
+                    store.sent(thread_id, action, people, alert_ts, *sent)
+                else:
+                    store.not_sent(thread_id)
+                log.info("[%s] day activity %s: %s -> %s", camera, action, text.replace("\n", " / "),
+                         "sent" if sent is not None else "NOT sent")
+                out.update(sent=sent is not None)
+                return {"sent": sent is not None}
+            except Exception as exc:  # noqa: BLE001 - runs on the clip writer's or a timer's thread too
+                log.warning("[%s] day activity %s not sent: %s", camera, action, exc)
+                return {"sent": False, "error": str(exc)}
+
+        # Owner, 2026-10-22: "the alert is sent as a photo instead of video". A message with a picture waits for
+        # its clip like the alerts (OwnerAssistant.hold, VIDEO_WAIT_SEC); the clip writer releases it (_save_clip).
+        # Without a clip job (job None) no clip comes: it goes out now.
+        hold = getattr(assistant, "hold", None) if image and job is not None else None
+        if callable(hold):
+            store.on_way(thread_id, action, alert_ts)
+            if hold(alert_id, deliver):
+                log.info("[%s] day activity %s waits for its video", camera, action)
+                out.update(held=True, sent=True)       # on its way; deliver() says whether it arrived
+                return out
+        deliver("")
         return out
     except Exception as exc:  # noqa: BLE001 - the alert stays kept in the event
         log.warning("[%s] day activity not handled: %s", camera, exc)
@@ -2977,16 +3004,24 @@ def _clock_hhmm(ts: float) -> str:
 
 def _send_day_line(text: str, box_settings: Dict[str, Any], env: Dict[str, str], image: bytes = b"",
                    markup: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None, assistant: Any = None,
-                   ref: Optional[Dict[str, Any]] = None) -> Optional[Tuple[str, int]]:
-    """Send one day activity message without a sound (with the photo when there is one). Each delivered message is
-    filed with the assistant (a reply to it is about that clip and that activity) and noted in its chat. Returns
-    the first ``(chat_id, message_id)``, or None when nothing was delivered."""
+                   ref: Optional[Dict[str, Any]] = None, video: str = "") -> Optional[Tuple[str, int]]:
+    """Send one day activity message without a sound: the clip *video* with the text as its caption when there is
+    one (2026-10-22), else the photo when there is one, else the text. A chat the video does not reach gets the
+    photo. Each delivered message is filed with the assistant (a reply to it is about that clip and that activity)
+    and noted in its chat. Returns the first ``(chat_id, message_id)``, or None when nothing was delivered."""
     from . import telegram_notify  # noqa: PLC0415
+    from .telegram_agent import CAPTION_LIMIT  # noqa: PLC0415
 
     cfg = telegram_notify.load_telegram_config(box_settings, env)
     extra = {"reply_to": reply_to} if reply_to else {}
-    res = (telegram_notify.send_photo(cfg, image, text, silent=True, reply_markup=markup, **extra) if image else
-           telegram_notify.send_message(cfg, text, silent=True, reply_markup=markup, **extra))
+    caption = text[:CAPTION_LIMIT]
+    if video:
+        res = telegram_notify.send_video(cfg, video, caption, silent=True, reply_markup=markup, image=image, **extra)
+        as_video = any(r.get("ok") and r.get("video") for r in (res.get("results") or []) if isinstance(r, dict))
+        log.info("day activity message %s", "went out as its video" if as_video else "did not go out as its video")
+    else:
+        res = (telegram_notify.send_photo(cfg, image, caption, silent=True, reply_markup=markup, **extra) if image
+               else telegram_notify.send_message(cfg, text, silent=True, reply_markup=markup, **extra))
     if not (isinstance(res, dict) and res.get("sent")):
         return None
     first = _first_message(res)
@@ -3730,18 +3765,64 @@ def _worker(backend, box_settings, env, settings: AlertSettings,
 CLIP_WAIT_SEC = 180.0
 
 
+OWNER_POLL_SEC = 0.5   # how often the clip writer asks the tracker whether the person of the owner's video left
+
+
+def _owner_frames(job: AlertJob, clip: Sequence[Any], sub_cap: Any, trackers: Any,
+                  clock: Callable[[], float] = time.time,
+                  sleep: Callable[[float], None] = time.sleep) -> Optional[List[Any]]:
+    """The frames of the owner's video (owner, 2026-10-22: from 3 s before the trigger until the person left the
+    view, at most 15 s; alert_clips.owner_clip_end): the AI's *clip* from OWNER_PRE_SEC before the trigger, then
+    the camera's buffered sub-stream frames after it. Waits on the clip writer's thread, at most until
+    ``trigger - OWNER_PRE_SEC + OWNER_MAX_SEC``, while the tracker still sees the person; the stream keeps
+    clip.seconds + post_roll + 2 s, so the frames are read before it lets go of them. The AI's window, its crop and
+    the saved clips do not change (VLM crop parity). None without a stream or a tracker, or on any failure: the
+    saved clip goes to Telegram instead. Never raises."""
+    if (sub_cap is None or trackers is None or not hasattr(sub_cap, "get_frames_between")
+            or not hasattr(trackers, "people_seen")):
+        return None
+    try:
+        from .alert_clips import OWNER_MAX_SEC, OWNER_PRE_SEC, POST_SECONDS, owner_clip_end  # noqa: PLC0415
+
+        start = float(job.ts) - OWNER_PRE_SEC
+        ai_end = float(clip[-1][0]) if clip else float(job.ts) + POST_SECONDS
+        end = None
+        for _ in range(int(OWNER_MAX_SEC / OWNER_POLL_SEC) + 10):
+            last_person, last_look = trackers.people_seen(job.camera, start)
+            end = owner_clip_end(float(job.ts), ai_end, clock(), last_person, last_look)
+            if end is not None:
+                break
+            sleep(OWNER_POLL_SEC)
+        if end is None:
+            return None
+        out = [(ts, f) for ts, f in clip if start <= ts <= end]
+        last = out[-1][0] if out else start - 1.0
+        if end > last:
+            out += [(ts, f) for ts, f in sub_cap.get_frames_between(last, end) if ts > last]
+        if out:
+            log.info("[%s] owner's video: %.1f s (%d frames) from %.1f s before the trigger", job.camera,
+                     out[-1][0] - out[0][0], len(out), job.ts - out[0][0])
+        return out or None
+    except Exception as exc:  # noqa: BLE001 - the saved clip goes instead
+        log.warning("[%s] owner's video window not read: %s", job.camera, exc)
+        return None
+
+
 def _save_clip(job: AlertJob, frames: List[Any], production_dir: str, training_dir: str,
-               assistant: Any = None) -> None:
+               assistant: Any = None, sub_cap: Any = None, trackers: Any = None) -> None:
     """Write the alert's clip once the worker has decided what the alert was. Never raises out.
 
     A real alert goes to *production_dir* (kept two weeks, where the owner can
     ask for it). A false positive goes to *training_dir*, the collector's own
     dataset folder, and is uploaded with the clips for tagging. With an
-    *assistant*, the video of an alert that was sent follows it in Telegram.
+    *assistant*, the video of an alert that was sent follows it in Telegram: the owner's longer video
+    (:func:`_owner_frames`, read from *sub_cap* while *trackers* sees the person), else the saved clip.
     """
+    owner_path = ""
     try:
-        from .alert_clips import clip_file, false_positive_stem, write_alert_clip  # noqa: PLC0415
+        from .alert_clips import clip_file, false_positive_stem, write_alert_clip, write_video  # noqa: PLC0415
 
+        owner = _owner_frames(job, frames, sub_cap, trackers) if assistant is not None else None
         job.ready.wait(timeout=CLIP_WAIT_SEC)
         alert = job.alert or {**empty_fact_decision(), "summary": "", "alert_command": "[none]", "alert_reason": "", "labels": job.labels}
         training_alert = dict(alert, label=alert.get("raw_label", alert.get("label", "")))
@@ -3768,15 +3849,38 @@ def _save_clip(job: AlertJob, frames: List[Any], production_dir: str, training_d
             _write_clip_tracks(job, training_dir, training_meta)
         if meta:
             log.info("[%s] clip saved: %s (%d frames)", job.camera, os.path.basename(meta), len(frames))
-        if (assistant is not None and not job.false_positive and not job.paused
-                and delivery(alert.get("dispatch") or {})[0]):
+        sent_alert = delivery(alert.get("dispatch") or {})[0]
+        day_held = bool((alert.get("day_activity") or {}).get("held"))
+        if assistant is None or job.false_positive or job.paused or not (sent_alert or day_held):
+            return
+        video = clip_file(production_dir, meta) if meta else ""
+        if owner:
+            # Only Telegram gets it: a temporary file, gone once it is sent (the saved clips stay the AI's window).
+            import tempfile  # noqa: PLC0415
+
+            fd, owner_path = tempfile.mkstemp(prefix=f"{job.stem}_", suffix=".mp4")
+            os.close(fd)
+            if write_video(owner_path, owner, job.clip_fps):
+                video = owner_path
+        if sent_alert:
             # The alert waits for this video; a clip that could not be written ("") releases it with its picture.
-            res = assistant.send_clip(job.stem, clip_file(production_dir, meta) if meta else "",
-                                      silent=bool(alert.get("silent")))
+            res = assistant.send_clip(job.stem, video, silent=bool(alert.get("silent")))
             log.info("[%s] video %s", job.camera, "sent" if res.get("sent") else f"not sent: {res}")
             _record_held_message(job, assistant)
+        else:
+            # A kept-quiet look whose day activity message waits for this video (2026-10-22): one message, the clip;
+            # when the photo already went out (no clip in time), the clip follows under it.
+            res = assistant.release(job.stem, video, silent=True)
+            log.info("[%s] day activity video %s", job.camera, "not sent: nothing waited for it" if res is None else
+                     "sent" if res.get("sent") else f"not sent: {res}")
     except Exception as exc:  # noqa: BLE001
         log.warning("[%s] could not save the clip %s: %s", job.camera, job.stem, exc)
+    finally:
+        if owner_path:
+            try:
+                os.remove(owner_path)
+            except OSError as exc:
+                log.debug("owner's video %s not removed: %s", owner_path, exc)
 
 
 def load_detector(model_path: str, device: str = "auto") -> Tuple[Any, Optional[str]]:
