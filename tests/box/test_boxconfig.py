@@ -6,6 +6,7 @@ import unittest
 
 from home_guard_project.box.boxconfig import (
     PRODUCTION_PREFIX_ROOT,
+    PRODUCTION_BUCKET_DAYS,
     PRODUCTION_RETENTION_DAYS,
     RESTART_OPTIONS,
     BoxConfig,
@@ -58,7 +59,8 @@ class BoxConfigTest(unittest.TestCase):
     def test_production_prefix_is_a_separate_folder_that_expires(self) -> None:
         self.assertEqual(production_prefix("house2"), "production_house2")
         self.assertTrue(production_prefix("house2").startswith(PRODUCTION_PREFIX_ROOT))
-        self.assertEqual(PRODUCTION_RETENTION_DAYS, 14)
+        self.assertEqual(PRODUCTION_RETENTION_DAYS, 30)      # on the box (owner rule 2026-10-22)
+        self.assertEqual(PRODUCTION_BUCKET_DAYS, 14)         # the S3 copy
 
     def test_mode_defaults_to_data_collection(self) -> None:
         self._write("site: house2\n")

@@ -28,7 +28,7 @@ C:\ProgramData\HomeGuard\
   data\  live\           the collector's clips (was dataset_multi)
          outbox\         clips waiting for S3 (was dataset_outbox)
          production\     alert clips (was production_multi)
-         archive\        answered alerts, 14 days (was production_archive)
+         archive\        answered alerts, 30 days (was production_archive)
          state\          house_state.jsonl, cases.jsonl, quiet_since.json, ... and the assistant's
                          .conversations, .receipts, .desc, .live, .alert_embeddings.json
                          (was production_multi\.registry and production_multi\.*)

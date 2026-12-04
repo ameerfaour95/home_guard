@@ -7,6 +7,7 @@ import logging
 import mimetypes
 import os
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
@@ -57,6 +58,14 @@ def _collect_all_files(dataset_dir: str) -> List[str]:
                 continue
             files.append(os.path.join(dirpath, f))
     return files
+
+
+def _newer_than(paths: List[str], max_age_days: Optional[float]) -> List[str]:
+    """The files of *paths* changed in the last *max_age_days* (all of them when None)."""
+    if max_age_days is None:
+        return paths
+    cutoff = time.time() - max_age_days * 86400
+    return [p for p in paths if os.path.getmtime(p) > cutoff]
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +248,10 @@ def run(
     no_cleanup: bool = False,
     allowed_labels: FrozenSet[str] = frozenset(),
     delete_local: bool = False,
+    max_age_days: Optional[float] = None,
 ) -> None:
+    """Upload *dataset_dir* to ``s3://bucket/prefix``. With *max_age_days*, files last changed before that are
+    ignored (not re-encoded, not uploaded, not deleted)."""
     dataset_dir = os.path.abspath(dataset_dir)
 
     if not os.path.isdir(dataset_dir):
@@ -282,7 +294,7 @@ def run(
 
     # -- Re-encode --------------------------------------------------------
     if not skip_reencode:
-        mp4s = _collect_mp4s(dataset_dir)
+        mp4s = _newer_than(_collect_mp4s(dataset_dir), max_age_days)
         if mp4s:
             log.info("Found %d MP4 files to check / re-encode.", len(mp4s))
             stats = reencode_videos(mp4s, skip_reencoded=True)
@@ -296,7 +308,7 @@ def run(
         log.info("Skipping re-encode step (--skip-reencode).")
 
     # -- Collect all files ------------------------------------------------
-    all_files = _collect_all_files(dataset_dir)
+    all_files = _newer_than(_collect_all_files(dataset_dir), max_age_days)
     if not all_files:
         log.warning("No files found in %s. Nothing to upload.", dataset_dir)
         return

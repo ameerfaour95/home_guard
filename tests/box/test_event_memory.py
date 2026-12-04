@@ -1,5 +1,5 @@
 """Stage 2b (2026-10-08): the event memory - the archive of closed events (caption, change from the previous event,
-keyframe, 30 days) and its search (keywords with Hebrew words, time words, camera names; embeddings with a fake
+keyframe, 90 days) and its search (keywords with Hebrew words, time words, camera names; embeddings with a fake
 embedder). Everything is local: a temp folder, no network."""
 
 import datetime as dt
@@ -120,8 +120,14 @@ class ArchiveTest(MemoryCase):
         with open(rec["keyframe"], "rb") as f:
             self.assertEqual(f.read(), b"first")
 
-    def test_records_older_than_thirty_days_are_dropped_with_their_keyframes(self):
-        old = NOON - 40 * 86400
+    def test_events_are_kept_ninety_days(self):
+        self.event(GATE, NOON - 80 * 86400, [(0, "normal", 1, "A man with a ladder.")])
+        self.event(GATE, NOON, [(0, "normal", 1, "A courier leaves a package.")])
+        self.assertEqual(self.memory.prune(TODAY_LATE), 0)
+        self.assertEqual(len(self.memory.records()), 2)
+
+    def test_records_older_than_ninety_days_are_dropped_with_their_keyframes(self):
+        old = NOON - 100 * 86400
         d = self.book.decide(GATE, old, "normal", 1, "A man at the gate.")
         em.save_keyframe(self.dir, d.session_id, b"old")
         self.book.tick(old + 300)

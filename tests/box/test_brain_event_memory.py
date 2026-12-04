@@ -52,6 +52,7 @@ class MemoryToolsTest(unittest.TestCase):
         self.dir = os.path.join(self.root, "events")
         self.events = EventBook(self.dir)
         memory = em.memory_for(self.dir)
+        memory.clock = lambda: NOW            # the events are in October 2026: the real clock would prune them
         memory.place = lambda cam: {PERGOLA: "פרגולה", GATE: "Camera 2"}.get(cam, "")
         em.attach(self.events, memory)
         self.deliver = Deliver()

@@ -215,6 +215,7 @@ class StartEventsTest(unittest.TestCase):
                 mock.patch.object(inf, "EVENTS", None):
             book = inf.start_events({})
             self.assertEqual(len(book.archive_hooks), 1)
+            em.memory_for(book.directory).clock = lambda: T0 + 300      # T0 is a fixed date: the real clock prunes it
             book.decide(CAM, T0, "normal", 1, "A man waters the plants.")
             book.tick(T0 + 300)
             memory = em.memory_for(book.directory)

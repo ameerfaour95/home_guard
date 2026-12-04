@@ -126,7 +126,7 @@ class RunUploadChatTest(unittest.TestCase):
 
     def run_upload(self, uploader) -> None:
         run_upload(self.cfg, self.live, self.archive, "my-bucket", 2, uploader=uploader,
-                   prefix_for=production_prefix, keep_local=True, chat_feed=self.feed_path)
+                   prefix_for=production_prefix, keep_local=True, chat_feed=self.feed_path, max_age_days=14)
 
     def test_the_chat_goes_into_the_site_archive_and_is_uploaded_with_it(self) -> None:
         uploader = FakeUploader()
@@ -135,6 +135,7 @@ class RunUploadChatTest(unittest.TestCase):
         self.assertEqual(call["dataset_dir"], os.path.join(self.archive, "house2"))
         self.assertEqual(call["prefix"], "production_house2")
         self.assertFalse(call["delete_local"])
+        self.assertEqual(call["max_age_days"], 14)
         self.assertTrue(os.path.isfile(os.path.join(self.archive, "house2", "chat", "2026-10-08.jsonl")))
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "logs", "chat_upload_state.json")))
 
@@ -180,6 +181,33 @@ class RunUploadChatTest(unittest.TestCase):
         self.assertEqual(keys["production_house2/chat/images/door_1_alert.jpg"], (b"jpeg", "image/jpeg"))
         self.assertFalse(any("chat" in p for files in reencoded for p in files))
         self.assertTrue(os.path.isfile(os.path.join(self.archive, "house2", "chat", "2026-10-08.jsonl")))
+
+    def test_clips_the_bucket_already_expired_are_not_uploaded_again(self) -> None:
+        """The box keeps clips 30 days and the bucket 14: without the age limit every clip would go up again (and
+        every clip would be probed by ffmpeg on every pass)."""
+        from home_guard_project.s3_upload import s3_upload
+
+        clips = os.path.join(self.archive, "house2", "clips")
+        os.makedirs(clips)
+        for name, days in (("old.mp4", 20), ("new.mp4", 2)):
+            path = os.path.join(clips, name)
+            with open(path, "wb") as f:
+                f.write(b"mp4")
+            when = time.time() - days * 86400
+            os.utime(path, (when, when))
+        uploads: List[str] = []
+        s3 = mock.Mock()
+        s3.get_paginator.return_value.paginate.return_value = [{"Contents": []}]
+        s3.upload_file.side_effect = lambda path, bucket, key, ExtraArgs=None: uploads.append(key)
+        reencoded: List[str] = []
+        with mock.patch.object(s3_upload.boto3, "client", return_value=s3),                 mock.patch.object(s3_upload, "reencode_videos",
+                                  side_effect=lambda files, **_: reencoded.extend(os.path.basename(f) for f in files)
+                                  or {"encoded": 0, "skipped": 0, "failed": 0}):
+            self.run_upload(s3_upload.run)
+        self.assertIn("production_house2/clips/new.mp4", uploads)
+        self.assertNotIn("production_house2/clips/old.mp4", uploads)
+        self.assertEqual(reencoded, ["new.mp4"])
+        self.assertTrue(os.path.isfile(os.path.join(clips, "old.mp4")))      # the owner can still ask for it
 
 
 if __name__ == "__main__":
