@@ -24,6 +24,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -141,6 +142,17 @@ class Watches:
         now = float(self.now())
         return [r for r in _read(self.path) if float(r.get("until") or 0) > now
                 and (not chat_id or r.get("chat_id") == str(chat_id))]
+
+    def cancel(self, watch_id: str) -> bool:
+        """The watch is closed (it was opened from a question about the past). True when it was there."""
+        with _lock:
+            rows = _read(self.path)
+            keep = [r for r in rows if r.get("id") != watch_id]
+            if len(keep) == len(rows):
+                return False
+            _write(self.path, keep)
+        log.info("Watch %s cancelled", watch_id)
+        return True
 
     # -- the checks ---------------------------------------------------------------------------------------------------
     def tick(self) -> None:
@@ -276,6 +288,10 @@ MATCH_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["m
                 "properties": {"match": {"type": "boolean"}, "line": {"type": "string"}}}
 
 
+# 2026-12-04 13:17 "holding an object" was told as "ייתכן שמחליף מיכל מים": a guess is not what he asked to hear about.
+_GUESS = re.compile(r"(?<![א-ת])(?:ייתכן|יתכן|אולי|כנראה)(?![א-ת])")
+
+
 def model_judge(model: Any) -> Callable[[str, str, str], Optional[str]]:
     """The judge of an event watch on a chat model (the v3 understanding model): the Hebrew line on a match, None on
     no match or any failure (a failed call never fires a watch)."""
@@ -296,7 +312,11 @@ def model_judge(model: Any) -> Callable[[str, str, str], Optional[str]]:
             return None
         if not isinstance(out, dict) or out.get("match") is not True:
             return None
-        return str(out.get("line") or "").strip() or summary
+        line = str(out.get("line") or "").strip()
+        if _GUESS.search(line):
+            log.info("Watch judge only guessed (%r): not sent", line[:120])
+            return None
+        return line or summary
 
     return judge
 

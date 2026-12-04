@@ -204,6 +204,9 @@ def block(snapshot: Any, cams: Cameras, state: Any, book: Any, now: float, *, me
     elif old:
         parts.append("מה בעל הבית כתב מוקדם יותר היום:\n" + "\n".join(old))
     parts.append("השיחה האחרונה:\n" + ("\n".join(lines) if lines else "(אין)"))
+    topic = state.topic_camera(now) if for_understanding else None
+    if topic and topic[0] in cams.key_of:
+        parts.append(f"המקום שדיברתם עליו אחרון (\"שם\", \"פה\"): {cams.key_of[topic[0]]} = {cams.name(topic[0])}")
     if open_question:
         parts.append(f"שאלה פתוחה ששאלת: {open_question}")
     if memory_lines:

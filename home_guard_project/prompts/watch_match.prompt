@@ -4,6 +4,6 @@ A home camera box keeps a one-time request from the house owner. His request, in
 The box just recorded this at the camera "{{camera}}":
 "{{summary}}"
 
-Is this what he asked to be told about, or very likely part of it? A delivery person, a courier or a driver taking or bringing boxes or packages counts for a courier request even when the words differ. Something unrelated (people only working, walking past, a car that only parks) is not.
+Is this what he asked to be told about? true only when the description itself shows it: the one he means, doing that thing. Other words for the same thing count: a man who takes or brings a box or a package is a courier, a delivery person or a driver who came for it. A description that leaves it open is not it: "holds an object" is no package and no tool, someone who stands, walks by, works or parks a car did not do what he asked about. Never guess what an object is or why someone is there.
 
-Answer JSON only: {"match": true or false, "line": "one short Hebrew sentence saying what was seen, for the owner"}. When match is false, line is "".
+Answer JSON only: {"match": true or false, "line": "one short Hebrew sentence saying what was seen, for the owner"}. The line says only what the description says, without "maybe". When match is false, line is "".

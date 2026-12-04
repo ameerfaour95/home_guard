@@ -170,8 +170,9 @@ class AssistantV3(OwnerAgentV2):
         except Exception as exc:  # noqa: BLE001
             log.warning("v3 car naming failed: %s", exc, exc_info=True)
             trace.append(f"car naming failed: {exc}")
-        if historian.asks(turn) == "media":
-            self._history(turn, usage, trace)      # a picture of the past: the journal, never a live one
+        if historian.asks(turn) in ("media", "follow"):
+            # a picture of the past, or words about the last answer: the journal, never a live picture or an apology
+            self._history(turn, usage, trace)
         # ---- ACT ----
         for act in und.acts:
             fn = hd.HANDLERS.get(act.act)
@@ -676,6 +677,8 @@ def media_request(und: Understanding, text: str) -> None:
     - a message that asks for a video is never answered with a live photo: "הרי הבאת לי תמונה ... למה אתה לא
       מביא לי את הסרטון" was read as send_photo four times. A photo act stays only when he asks for a photo too
       ("וגם תמונה")."""
+    if und.has("preference"):
+        return                                     # how to answer from now on, not a clip to send now
     wants_video = bool(_VIDEO_WORD.search(text or "")) and not _NO_VIDEO.search(text or "")
     if not wants_video:
         return

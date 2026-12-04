@@ -10,7 +10,7 @@ sent and every memory write. It scores:
 (a) deterministic checks: the writes (type, scope, expiry), forbidden writes, the number of questions back, banned
     phrases (memory dumps, "מה לתקן?", empty "הבנתי אותך.", English, internal handles, camera ids), must-do actions
     (look at the cameras, send the video, look at the clip);
-(b) an LLM judge (OpenRouter, openai/gpt-4o by default) on 1-5 scales with the ideal reply as a reference, plus four
+(b) an LLM judge (OpenRouter, anthropic/claude-haiku-5.5 by default) on 1-5 scales with the ideal reply as a reference, plus four
     "stupid message" flags (nonsensical / irrelevant / repetitive / robotic) - any flag is a hard fail.
 
 Usage::
@@ -56,7 +56,7 @@ PRICES = {"openai/gpt-4o": (2.5, 10.0), "openai/gpt-4o-mini": (0.15, 0.6), "open
           "openai/gpt-6-sol": (2.0, 10.0)}
 # assistant v3 (assistant_v3/): its models, set by ``--assistant v3`` (make_models_v3)
 V3: Dict[str, Any] = {}
-DEFAULT_BIG, DEFAULT_FAST, DEFAULT_JUDGE = "openrouter:openai/gpt-4o", "openrouter:openai/gpt-4o-mini", "openai/gpt-4.1"
+DEFAULT_BIG, DEFAULT_FAST, DEFAULT_JUDGE = "openrouter:openai/gpt-4o", "openrouter:openai/gpt-4o-mini", "anthropic/claude-haiku-5.5"
 
 INTENTS = ("place_fact", "person_mark", "activity_explain", "tag_only", "question_live", "question_history",
            "question_meta", "question_memory", "camera_fact", "complaint", "ack", "preference", "command",

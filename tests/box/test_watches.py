@@ -266,6 +266,9 @@ class JudgeTests(unittest.TestCase):
         self.assertIsNone(self.judge("", error="timeout"))
         self.assertEqual(self.judge('{"match": true, "line": ""}'), "A man carries a box to a van.")
 
+    def test_a_guess_is_not_sent(self):             # 2026-12-04 13:17: "holding an object" was told as a water tank
+        self.assertIsNone(self.judge('{"match": true, "line": "אדם עומד ליד הכניסה, ייתכן שמחליף מיכל מים."}'))
+
 
 class MemoryQuestionTests(unittest.TestCase):
     def test_one_thing_not_saved_is_said_plainly(self):
