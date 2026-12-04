@@ -199,6 +199,24 @@ def named_cars(t: Any) -> List[str]:
     return out
 
 
+def car_sightings(t: Any, rows: Sequence[Dict[str, Any]]) -> List[str]:
+    """The last time each named car was recognised. The journal knows it was seen, never whether it came or left
+    (2026-12-04: an arrival was told as "the last time I saw it leaving")."""
+    last: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        for e in r.get("entities") or []:
+            if isinstance(e, dict) and e.get("kind") == "vehicle" and e.get("owner_label"):
+                name = str(e["owner_label"])
+                if name not in last or float(r.get("start") or 0) > float(last[name].get("start") or 0):
+                    last[name] = r
+    out = []
+    for name, r in last.items():
+        at = dt.datetime.fromtimestamp(float(r.get("start") or 0))
+        out.append(f"{name}: last recognised on {at.day}.{at.month} at {at:%H:%M}, at "
+                   f"{t.name(camera_key(t, str(r.get('camera') or '')))} (seen; came or left is not known)")
+    return out
+
+
 def _talk(t: Any) -> str:
     rows = []
     for x in (t.state.turns or [])[-4:]:
@@ -364,7 +382,7 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
         f"Now: {now.day}.{now.month}.{now.year} {WEEKDAYS[now.weekday()]} {now:%H:%M}. The journal starts {began.day}.{began.month}.",
         "What he told you (facts):\n" + ("\n".join(memory[:40]) or "(none)"),
         "His earlier messages (what he told you):\n" + ("\n".join(told_lines(t)) or "(none)"),
-        "Other evidence:\n" + ("\n".join(named_cars(t) + t.plan.evidence) or "(none)"),
+        "Other evidence:\n" + ("\n".join(car_sightings(t, rows) + named_cars(t) + t.plan.evidence) or "(none)"),
         f"Journal lines that fit ({len(chosen)}; events per day: " + ", ".join(f"{d}×{n}" for d, n in days.items()) + "):\n"
         + ("\n".join(f"[{i}] {lines[i]}" for i in chosen) or "(no line fits)"),
         "Last messages:\n" + _talk(t),

@@ -47,6 +47,16 @@ class SelectTest(unittest.TestCase):
         self.assertEqual(hi.ungrounded("ב-12.10 ב-12:28", "11.10 ראשון 12:27 | פרגולה"), ["12:28", "12.10"])
 
 
+class CarTest(unittest.TestCase):
+    def test_the_last_sighting_says_no_direction(self) -> None:
+        car = lambda day: {"camera": "site_ch6", "start": dt.datetime(2026, 12, day, 8, 51).timestamp(),
+                           "entities": [{"kind": "vehicle", "owner_label": "הרכב שלך"}]}
+        got = hi.car_sightings(Turn(), [car(1), car(3), car(2)])
+        self.assertEqual(len(got), 1)
+        self.assertIn("3.12 at 08:51", got[0])
+        self.assertIn("came or left is not known", got[0])
+
+
 class OurPlaceTest(unittest.TestCase):
     def test_only_the_neighbours_places_are_kept_quiet(self) -> None:
         from home_guard_project.box.assistant_v3.handlers import our_place
