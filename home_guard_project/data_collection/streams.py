@@ -226,15 +226,20 @@ class SubStreamThread:
 # Threaded RTSP capture â€” main-stream (JPEG-compressed buffer for VLM crops)
 # â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-def _open_main(src: str, cfg: Config) -> "cv2.VideoCapture":
+CHIP_TRIES = 2        # a chip that never gave a frame is left after this many opens with none
+
+
+def _open_main(src: str, cfg: Config, software: bool = False) -> "cv2.VideoCapture":
     """The main stream, decoded on the graphics chip when there is one (OpenCV falls back to software by itself),
     with the open/read timeouts given AT open, where FFmpeg honours them.
 
     2026-10-11: five 2592x1520 main streams decoded in software held the N150 at 100% CPU; the starved readers
     lost data and the Eye's crops carried smeared ghosts of the person ("a man kicks a person lying on the
-    ground" - one man walking past a trailer)."""
+    ground" - one man walking past a trailer). *software*: the processor decodes, for a stream the chip opens but
+    gives no frame of (MainStreamThread._no_frame)."""
     params = []
-    for name, value in (("CAP_PROP_HW_ACCELERATION", getattr(cv2, "VIDEO_ACCELERATION_ANY", None)),
+    accel = "VIDEO_ACCELERATION_NONE" if software else "VIDEO_ACCELERATION_ANY"
+    for name, value in (("CAP_PROP_HW_ACCELERATION", getattr(cv2, accel, None)),
                         ("CAP_PROP_OPEN_TIMEOUT_MSEC", int(cfg.OPEN_TIMEOUT_MSEC)),
                         ("CAP_PROP_READ_TIMEOUT_MSEC", int(cfg.READ_TIMEOUT_MSEC))):
         prop = getattr(cv2, name, None)
@@ -271,6 +276,11 @@ class MainStreamThread:
         self.keep_seconds = float(cfg.CLIP_SECONDS) + float(cfg.POST_ROLL_SEC) + 2.0
         self._jpeg_params = [int(cv2.IMWRITE_JPEG_QUALITY), int(cfg.MAIN_JPEG_QUALITY)]
         self._frame_shape: Optional[Tuple[int, int]] = None
+        self.name = name
+        self._software = False       # decoding on the processor: the chip gave no frame of this stream
+        self._chip_works = False     # the chip gave a frame once: a silence is the camera's, never the chip's
+        self._empty_opens = 0        # opens in a row, on the chip, with no frame
+        self._got_frame = False      # since the last open
         # The camera is opened on the reader's own thread: one that does not answer (a recorder still booting after
         # a power cut) must not hold up the box's start; the owner's assistant starts after the readers (2026-10-11).
         self.thread = threading.Thread(target=self._reader, daemon=True)
@@ -285,10 +295,28 @@ class MainStreamThread:
                     self.capture.release()
                 except Exception:
                     pass
-            cap = _open_main(self.src, self.cfg)
+            cap = _open_main(self.src, self.cfg, self._software)
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
             self.capture = cap
+            self._got_frame = False
             self.last_frame_ts = time.time()
+
+    def _no_frame(self) -> None:
+        """The stream opened and gave no frame: choose the decoder for the next open.
+
+        2026-12-04: the Intel chip opened the 1920x1080 main streams of cameras 2, 5 and 8 and gave nothing, so the
+        Eye only had the small sub stream there. Software costs about a quarter of a core per such stream, so a
+        camera whose chip ever worked stays on the chip, and when software gives nothing either the chip is tried
+        again (the camera or the recorder is the one that is silent)."""
+        if self._got_frame or self._chip_works:
+            return
+        if self._software:
+            self._software, self._empty_opens = False, 0
+            return
+        self._empty_opens += 1
+        if self._empty_opens >= CHIP_TRIES:
+            self._software = True
+            log.warning("[%s] the graphics chip gives no frame of the main stream; trying software", self.name)
 
     def _reconnect(self) -> None:
         time.sleep(self.reconnect_backoff)
@@ -314,12 +342,15 @@ class MainStreamThread:
 
             if not ret:
                 if now - self.last_frame_ts > float(self.cfg.FREEZE_RECONNECT_AFTER_SEC):
+                    self._no_frame()
                     self._reconnect()
                 else:
                     time.sleep(0.01)
                 continue
 
             self.last_frame_ts = now
+            self._got_frame = True
+            self._chip_works = self._chip_works or not self._software
             self.reconnect_backoff = float(self.cfg.RECONNECT_BACKOFF_START)
 
             if (now - self.last_store_ts) < self.store_interval:

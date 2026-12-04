@@ -115,5 +115,71 @@ class MainStreamLoadTest(unittest.TestCase):
         self.assertEqual(pairs.get(streams.cv2.CAP_PROP_OPEN_TIMEOUT_MSEC), int(cfg.OPEN_TIMEOUT_MSEC))
 
 
+class _Decoder:
+    """A main stream that opens; whether it gives frames depends on the decoder asked for and on the test."""
+
+    def __init__(self, gives, src, api=None, params=()) -> None:
+        pairs = dict(zip(params[::2], params[1::2]))
+        self.chip = pairs.get(streams.cv2.CAP_PROP_HW_ACCELERATION) != streams.cv2.VIDEO_ACCELERATION_NONE
+        self.gives = gives
+
+    def set(self, *_a) -> bool:
+        return True
+
+    def isOpened(self) -> bool:
+        return True
+
+    def grab(self) -> bool:
+        time.sleep(0.002)
+        return bool(self.gives(self.chip))
+
+    def retrieve(self):
+        import numpy as np
+        return True, np.zeros((8, 8, 3), np.uint8)
+
+    def release(self) -> None:
+        pass
+
+
+class ChipGivesNoPicturesTest(unittest.TestCase):
+    """2026-12-04: the Intel chip opened the 1920x1080 main streams of cameras 2, 5 and 8 and gave no frame at all, so
+    the Eye never had a close-up there. Such a reader decodes in software; one whose chip works never does."""
+
+    def _run(self, gives, seconds=1.0, until=None):
+        cfg = config.Config()
+        cfg.FREEZE_RECONNECT_AFTER_SEC, cfg.RECONNECT_BACKOFF_START, cfg.RECONNECT_BACKOFF_MAX = 0.05, 0.01, 0.01
+        made = []
+
+        def capture(*a):
+            made.append(_Decoder(gives, *a))
+            return made[-1]
+
+        with mock.patch.object(streams.cv2, "VideoCapture", capture):
+            reader = streams.MainStreamThread(cfg, "rtsp://admin:s3cret@10.0.0.9/main", name="ch2")
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline and not (until and until(reader, made)):
+                time.sleep(0.01)
+            reader.release()
+        return reader, made
+
+    def test_a_chip_that_gives_nothing_is_replaced_by_software(self) -> None:
+        with self.assertLogs(streams.log, "WARNING") as logs:
+            reader, made = self._run(lambda chip: not chip, 3.0, until=lambda r, m: len(r.buf) >= 1)
+        self.assertGreaterEqual(len(reader.buf), 1)
+        self.assertEqual([c.chip for c in made], [True, True, False])     # two tries on the chip, then software
+        self.assertIn("ch2", logs.output[0])
+        self.assertNotIn("s3cret", " ".join(logs.output))
+
+    def test_a_camera_whose_chip_works_stays_on_it_through_an_outage(self) -> None:
+        t0 = time.monotonic()
+        _, made = self._run(lambda chip: time.monotonic() - t0 < 0.2, 1.0)
+        self.assertGreater(len(made), 3)
+        self.assertTrue(all(c.chip for c in made))
+
+    def test_when_software_gives_nothing_either_the_camera_is_at_fault_and_the_chip_is_tried_again(self) -> None:
+        _, made = self._run(lambda chip: False, 2.0, until=lambda r, m: len(m) >= 5)
+        self.assertEqual([c.chip for c in made[:5]], [True, True, False, True, True])
+
+
 if __name__ == "__main__":
     unittest.main()
