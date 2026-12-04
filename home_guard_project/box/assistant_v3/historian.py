@@ -53,13 +53,13 @@ PLAN_SCHEMA = {
     "type": "object",
     "properties": {
         "past": {"type": "boolean"}, "want": {"type": "string", "enum": ["answer", "photo", "video"]},
-        "same": {"type": "boolean"}, "all": {"type": "boolean"},
+        "which": {"type": "array", "items": {"type": "integer"}}, "all": {"type": "boolean"},
         "cameras": {"type": "array", "items": {"type": "string"}},
         "from_day": {"type": "string"}, "to_day": {"type": "string"},
         "from_hour": {"type": "integer"}, "to_hour": {"type": "integer"}, "looking_for": {"type": "string"},
         "words": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
     },
-    "required": ["past", "want", "same", "all", "cameras", "from_day", "to_day", "from_hour", "to_hour", "looking_for", "words"],
+    "required": ["past", "want", "which", "all", "cameras", "from_day", "to_day", "from_hour", "to_hour", "looking_for", "words"],
     "additionalProperties": False,
 }
 PICK_SCHEMA = {"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "integer"}}},
@@ -82,7 +82,9 @@ _LATER = re.compile(r"(?<![א-ת])(?:ו?כש\S+|ברגע|אם|מעכשיו|ו?(?
                     r"עדכון|דיווח|התראה|בפעם הבאה)(?![א-ת])|\b(?:when|if|notify|alert)\b", re.IGNORECASE)
 _PHOTO_WORD = re.compile(r"תמונה|תמונות|צילום|(?:photo|picture)", re.IGNORECASE)
 _CLIP_WORD = re.compile(r"סרטו|סירטו|וידאו|וידיאו|קליפ|video", re.IGNORECASE)
-_ALL_WORD = re.compile(r"(?<![א-ת])(?:כולם|כולן|הכל|הכול|כל)(?![א-ת])|סרטונים|סירטונים|תמונות|" + chr(92) + "ball" + chr(92) + "b")
+_ALL_WORD = re.compile(r"(?<![א-ת])(?:כולם|כולן|הכל|הכול|כל)(?![א-ת])|סרטונים|סירטונים|תמונות|\ball\b")
+_NONE = re.compile(r"^(?:צודק[,.]?\s+)?(?:לא[,.]\s+)?(?:לא (?:ראיתי|מצאתי|נראתה|נראה|נראו|הייתה|היתה|היה|היו)|אין)(?![א-ת])")
+_AGAIN = re.compile(r"(?<![א-ת])(?:שוב|עוד פעם|מחדש)(?![א-ת])")
 _FOLLOW_ACTS = ("complaint", "unclear", "question_meta", "chit_chat", "alert_feedback")
 _KEEP = ("ack", "greeting", "complaint", "chit_chat", "unclear", "question_history", "question_memory", "question_meta",
          "question_live")
@@ -110,6 +112,22 @@ def _watch_before(t: Any) -> float:
     return ts if "watch_request" in acts and 0 <= t.now - ts <= WRONG_WATCH_SEC else 0.0
 
 
+def _alert_since(t: Any) -> bool:
+    """An alert was sent after the last answer about the past."""
+    said = float((t.state.prefs.get(FOUND) or {}).get("ts") or 0) if found(t) else 0.0
+    return any(isinstance(x, dict) and x.get("kind") == "alert" and float(x.get("ts") or 0) > said
+               for x in (t.state.turns or [])[-6:]) if said else False
+
+
+def last_clip(t: Any) -> Dict[str, Any]:
+    """The past event whose clip he was last shown, when what he writes now can be about it: "זה הבן שלי"."""
+    sent = found(t).get("sent") or []
+    if t.alert or not sent or _alert_since(t):
+        return {}
+    r = next((r for r in journal(t) if str(r["event_id"]) == sent[-1]), {})
+    return r if r and t.now - float(r.get("end") or r.get("start") or 0) > 2 * 3600 else {}
+
+
 def _sends(a: Any) -> bool:
     return a.act == "command" and a.command in ("send_photo", "send_video")
 
@@ -118,7 +136,8 @@ def asks(t: Any) -> str:
     """"media" for a photo / video of the past, "question" for a question about it, "follow" for words that may be
     about the last answer (or a "when" read as a watch), "" when none. The planner has the last word."""
     follow = bool(found(t) or _watch_before(t)) and not t.alert
-    if any(a.look_again for a in t.und.acts) and not (follow and t.und.has("complaint")):
+    talk_moved = _alert_since(t)                    # an alert went out since: a verdict or "look again" is about that
+    if any(a.look_again for a in t.und.acts) and (talk_moved or not follow):
         return ""
     if any(_sends(a) for a in t.und.acts):
         if _PAST_WORDS.search(t.text) or past_photo.asks_past(t.text):
@@ -131,6 +150,10 @@ def asks(t: Any) -> str:
         return "question"
     if t.und.has("watch_request"):
         return "" if _LATER.search(t.text) else "follow"
+    if any(a.act == "complaint" and a.issue in ("repetition", "too_many_alerts") for a in t.und.acts):
+        return ""                                   # "you repeat yourself" is not answered with the same again
+    if t.und.has("alert_feedback") and talk_moved:
+        return ""
     return "follow" if follow and t.und.has(*_FOLLOW_ACTS) else ""
 
 
@@ -278,8 +301,12 @@ def car_sightings(t: Any, rows: Sequence[Dict[str, Any]]) -> List[str]:
 
 def _talk(t: Any) -> str:
     rows = []
-    for x in (t.state.turns or [])[-4:]:
-        if isinstance(x, dict) and x.get("kind") != "alert" and str(x.get("text") or "").strip():
+    for x in (t.state.turns or [])[-5:]:
+        if isinstance(x, dict) and x.get("kind") == "alert":
+            about = t.state.resolve((x.get("handles") or [""])[0]) or {}
+            rows.append(f"{dt.datetime.fromtimestamp(float(x.get('ts') or 0)):%H:%M} (an alert was sent to him: "
+                        f"{t.name(camera_key(t, str(about.get('camera') or '')))}, {str(about.get('summary') or '')[:100]})")
+        elif isinstance(x, dict) and str(x.get("text") or "").strip():
             at = dt.datetime.fromtimestamp(float(x.get("ts") or 0))
             live = [h for h in x.get("handles") or [] if (t.state.resolve(h) or {}).get("kind") in ("photo", "clip")]
             rows.append(f"{at.day}.{at.month} {at:%H:%M} he: {str(x['text'])[:200]}\n  you: {str(x.get('reply') or '')[:200]}"
@@ -364,21 +391,27 @@ def by_words(rows: Sequence[Dict[str, Any]], words: Any) -> List[int]:
 
 
 def names_it(t: Any, text: str, r: Dict[str, Any]) -> bool:
-    """The answer names this event's hour (and its date, unless it is today's)."""
-    at, now = dt.datetime.fromtimestamp(float(r.get("start") or 0)), dt.datetime.fromtimestamp(t.now)
+    """The answer names an hour inside this event (and its date, unless it is today's or yesterday's)."""
+    start = float(r.get("start") or 0)
+    end = max(start, float(r.get("end") or start))
+    at, now = dt.datetime.fromtimestamp(start), dt.datetime.fromtimestamp(t.now)
     days = {(int(d), int(m)) for d, m in _DATE.findall(text)}
-    return any((int(h), int(m)) == (at.hour, at.minute) for h, m in _CLOCK.findall(text)) and \
-        ((at.day, at.month) in days or at.date() >= now.date() - dt.timedelta(days=1))
+    if (at.day, at.month) not in days and at.date() < now.date() - dt.timedelta(days=1):
+        return False
+    said = [at.replace(hour=int(h), minute=int(m), second=0).timestamp() for h, m in _CLOCK.findall(text)]
+    return any(start - 60 < x <= end for x in said)
 
 
 def say_today(text: str, now: float) -> str:
     """"ב-4.12 ב-06:42" on 4.12 is "היום ב-06:42" (and the day before "אתמול")."""
     today = dt.datetime.fromtimestamp(now).date()
     for day, word in ((today, "היום"), (today - dt.timedelta(days=1), "אתמול")):
-        date = re.compile(r"(?<![@d.:א-ת])(ו?)(?:ב?[-־])?0?%d@.0?%d(?![@d.])".replace("@", chr(92)) % (day.day, day.month))
+        date = re.compile(r"(?<![\d.:א-ת])(ו?[מל]?)(?:ב?[-־])?0?%d\.0?%d(?![\d.])" % (day.day, day.month))
         text = date.sub(lambda m, w=word: m.group(1) + w, text)
         text = text.replace(f"{word}, {word}", word).replace(f"{word} {word}", word)
-    return text
+    at = dt.datetime.fromtimestamp(now)
+    return re.sub(r"היום(?= ב[-־]?([01]?\d|2[0-3]):([0-5]\d))",
+                  lambda m: "אתמול" if (int(m.group(1)), int(m.group(2))) > (at.hour, at.minute) else "היום", text)
 
 
 def ungrounded(answer: str, evidence: str) -> List[str]:
@@ -491,7 +524,7 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
         return False
     last = found(t)
     ids = {str(r["event_id"]): r for r in rows}
-    earlier = [ids[i] for i in last.get("events") or [] if i in ids]
+    earlier = sorted((ids[i] for i in last.get("events") or [] if i in ids), key=lambda r: -float(r.get("start") or 0))
     sent_before = set(last.get("sent") or [])
 
     def line(r: Dict[str, Any]) -> str:
@@ -499,7 +532,7 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
 
     context = (f"Now: {now:%Y-%m-%d} {WEEKDAYS[now.weekday()]} {now:%H:%M}\n\nPlaces:\n{places(t)}\n\nLast messages:\n"
                f"{_talk(t)}\n\n" + (f"What your last search found ({last.get('asked')}):\n" +
-                                    ("\n".join(line(r) for r in earlier[:20]) or "(nothing)") + "\n\n" if last else "")
+                                    ("\n".join(f"[{i}] {line(r)}" for i, r in enumerate(earlier[:20], 1)) or "(nothing)") + "\n\n" if last else "")
                + f"Words the descriptions use: {vocabulary(rows)}\n\nHis message: {t.text}")
     plan = _ask(planner, load("assistant_v3_historian_plan.system_prompt"), context, PLAN_SCHEMA, usage, "history_plan")
     if not plan or not plan.get("past"):
@@ -509,15 +542,31 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
     if want == "photo" and (_CLIP_WORD.search(t.text) or not _PHOTO_WORD.search(t.text)):
         want = "video"                              # a video is the better proof; a photo only when he says photo
     every = bool(plan.get("all")) and want != "answer" and bool(_ALL_WORD.search(t.text))    # "show me" is not all 24
-    same = bool(plan.get("same")) and bool(earlier)
+    which = [i for i in dict.fromkeys(plan.get("which") or []) if isinstance(i, int) and 1 <= i <= len(earlier)]
+    same = bool(which)
+    exact = same and len(which) < min(20, len(earlier))     # "the last one": that one, also when he has it already
     looking_for = (last.get("asked") if same else "") or str(plan.get("looking_for") or "")
-    pool = earlier if same else select(t, rows, plan)
+    if str(plan.get("to_day") or "9999") < f"{dt.datetime.fromtimestamp(float(rows[0].get('start') or 0)):%Y-%m-%d}":
+        plan.update(from_day="", to_day="")         # before the journal began: the planner got the year wrong
+    pool = [earlier[i - 1] for i in which] if exact else earlier if same else select(t, rows, plan)
     if want != "answer":                            # only what can still be shown, when anything can
         kept = media_kept(t)
         pool = [r for r in pool if has_media(r, kept)] or pool
+    if want != "answer" and not same and t.und.has("complaint", "alert_feedback"):
+        rejected = [r for r in pool if str(r["event_id"]) in sent_before]       # he said those were wrong
+        pool = [r for r in pool if str(r["event_id"]) not in sent_before]
+    else:
+        rejected = []
+    if same and every and len(pool) > 1 and not _AGAIN.search(t.text) and not t.und.has("complaint") and \
+            all(str(r["event_id"]) in sent_before for r in pool):
+        trace.append("history: he has them all")
+        t.und.acts = [a for a in t.und.acts if not _sends(a)]
+        t.plan.final = f"כבר שלחתי לך את כולם, {len(pool)} בסך הכול."
+        return True
     total = len(pool)
     if same and want != "answer":                   # exactly these go out: the ones he has not seen yet, newest first
-        pool = [r for r in pool if str(r["event_id"]) not in sent_before] or pool
+        if not exact:
+            pool = [r for r in pool if str(r["event_id"]) not in sent_before] or pool
         total = len(pool)
         pool = sorted(pool, key=lambda r: float(r.get("start") or 0))[-(MAX_ALL if every else MAX_MEDIA):]
     lines = [line(r) for r in pool]
@@ -534,24 +583,54 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
     days = Counter()
     for i in chosen:
         days[lines[i].split(" ", 1)[0]] += 1
+    complained = t.und.has("complaint") and not t.text.strip().endswith("?")     # "any proof?" is no complaint
+    cars = car_sightings(t, rows) + named_cars(t)
+    newest = sorted(chosen, key=lambda i: -float(pool[i].get("start") or 0))
     memory = [r.line(t.snapshot, t.ctx.lang, t.now) for r in t.mem.records() if r.type != "preference"]
     body = "\n\n".join([
         f"Now: {now.day}.{now.month}.{now.year} {WEEKDAYS[now.weekday()]} {now:%H:%M}. The journal starts {began.day}.{began.month}.",
         "What he told you (facts):\n" + ("\n".join(memory[:40]) or "(none)"),
         "His earlier messages (what he told you):\n" + ("\n".join(told_lines(t)) or "(none)"),
-        "Other evidence:\n" + ("\n".join(car_sightings(t, rows) + named_cars(t) + t.plan.evidence) or "(none)"),
-        f"Journal lines that fit ({len(chosen)}; events per day: " + ", ".join(f"{d}×{n}" for d, n in days.items()) + "):\n"
-        + ("\n".join(f"[{i}] {lines[i]}" for i in chosen) or "(no line fits)"),
+        "Other evidence:\n" + ("\n".join(cars + t.plan.evidence) or "(none)"),
+        f"Journal lines that fit, the newest first ({len(chosen)}; events per day: " + ", ".join(f"{d}×{n}" for d, n in days.items()) + "):\n"
+        + ("\n".join(f"[{i}] {lines[i]}" for i in newest) or "(no line fits)"),
         "Last messages:\n" + _talk(t),
         f"He wants: {'all the ' + want + 's' if every else want}. Looking for: {looking_for}. He complained: "
-        f"{'yes' if t.und.has('complaint') else 'no'}. "
+        f"{'yes' if complained else 'no'}. "
+        + ("The clips he got were wrong, and they are not in these lines. No other line shows it: say you found no other clip. "
+           if rejected else "")
         + ("The clips of exactly these lines are being sent to him with your answer: say what they show. " if same and want != "answer"
            else "") + f"His message: {t.text}"])
     system = load("assistant_v3_historian_answer.system_prompt")
     got = _ask(writer, system, body, ANSWER_SCHEMA, usage, "history_answer", 700)
     if not got or not str(got.get("answer") or "").strip():
         return _gave_up(t, trace, "no answer") if want != "answer" else False
+    if rejected and not got.get("lines"):
+        got = {"lines": [], "answer": ("צודק, " if complained else "") + "לא מצאתי סרטון אחר שמתאים."}
+    elif not got.get("lines") and not same:
+        # "Was anyone here at night?" was answered "no one since 8.10" over 71 events with people (replay, 2026-12-04):
+        # a "none" is checked against the events that have his words (people, when he asks about anyone)
+        named = bool(plan.get("words"))
+        fits = [i for i in by_words(pool, plan.get("words")) if i in set(chosen)] if named else \
+            [i for i in chosen if int(pool[i].get("people_max") or 0) > 0]
+        if fits:
+            trace.append(f"history: a \"none\" checked again against {len(fits)} events")
+            again = _ask(writer, system, f"{body}\n\nYou chose no line, but these may show it: {fits[-40:]}. Read them again.",
+                         ANSWER_SCHEMA, usage, "history_answer", 700)
+            got = again if again and str(again.get("answer") or "").strip() else got
+            if not got.get("lines") and not named:
+                return _gave_up(t, trace, "none, with people in the events") if want != "answer" else False
     text = " ".join(str(got["answer"]).split())
+    if got.get("lines") and _NONE.search(text):
+        # "I did not see a woman with a red hat" went out with the clip of her (replay of his chat, 2026-12-04)
+        trace.append("history: a \"none\" with lines, asked again")
+        again = _ask(writer, system, f"{body}\n\nYou chose the lines {got['lines'][:20]} and yet answered: {text}\nThe machine names "
+                     "one thing in many ways. If a line shows what he describes, answer when, in his words, from that line. If no "
+                     "line does, lines is [].", ANSWER_SCHEMA, usage, "history_answer", 700)
+        if again and str(again.get("answer") or "").strip():
+            got, text = again, " ".join(str(again["answer"]).split())
+        if got.get("lines") and _NONE.search(text):
+            got = {**got, "lines": []}              # it says none twice: no clip goes with it
     bad = ungrounded(text, body)
     if bad or re.search(r"[A-Za-z]{3,}", text):
         why = f"not in the lines: {', '.join(bad)}" if bad else "it has English words"
@@ -563,6 +642,13 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
         got, text = again, " ".join(str(again.get("answer") or "").split())
 
     # ---- the proof: the clips of what the answer is about ----
+    if not any(names_it(t, text, pool[i]) for i in chosen) and \
+            set(_CLOCK.findall(text)) & set(_CLOCK.findall("\n".join(cars))):
+        # "Mansour was here on 15.10 at 09:17" is from his car: the proof is the event of that time, or nothing
+        at = [r for r in rows if names_it(t, text, r)]
+        at.sort(key=lambda r: not any(t.name(camera_key(t, str(r.get("camera") or ""))) in c and
+                                      set(_CLOCK.findall(text)) & set(_CLOCK.findall(c)) for c in cars))
+        pool, chosen, got = at[:1], list(range(len(at[:1]))), {**got, "lines": list(range(len(at[:1])))}
     allowed = set(chosen)
     about = [i for i in dict.fromkeys(got.get("lines") or []) if isinstance(i, int) and i in allowed]
     named = [i for i in chosen if names_it(t, text, pool[i])]
@@ -574,13 +660,16 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
         show = chosen
     elif want == "answer":                          # the clips of what the answer says, once each
         top = (named or about)[:MAX_MEDIA]
-        show = [i for i in top if i in new] or (top[:1] if t.und.has("complaint") else [])
+        show = [i for i in top if i in new]
     else:
         show = sorted(new or about, key=lambda i: float(pool[i].get("start") or 0))[-MAX_ALL:] if every else (new or about)[:MAX_MEDIA]
         total = len(new or about)
     show = sorted(show, key=lambda i: float(pool[i].get("start") or 0))
+    if every and len(show) > 3 and len(_CLOCK.findall(text)) > 3:
+        ends = [dt.datetime.fromtimestamp(float(pool[i].get("start") or 0)) for i in (show[0], show[-1])]
+        text = f"אלה {len(show)} הפעמים, מ-{ends[0].day}.{ends[0].month} עד {ends[1].day}.{ends[1].month}."
     text = say_today(text, t.now)
-    if not t.und.has("complaint"):
+    if not complained:
         text = re.sub(r"^צודק[,.]?\s+", "", text)
     if about and not same:                          # "what is happening there now?" is about that place
         t.state.set_topic_camera(camera_key(t, str(pool[about[0]].get("camera") or "")), "", t.now)
@@ -591,8 +680,9 @@ def answer(t: Any, planner: Any, writer: Any, usage: Dict[str, List[int]], trace
         text += " הסרטון כבר לא שמור, אז שלחתי תמונה."
     if every and total > len(show):
         text += f" שלחתי את {len(show)} האחרונים מתוך {total}."
+    shown = [str(pool[i]["event_id"]) for i, how in sent.items() if how]
     _remember(t, looking_for, last["events"] if same else [str(pool[i]["event_id"]) for i in about],
-              [*sent_before, *(str(pool[i]["event_id"]) for i, how in sent.items() if how)])
+              [*(x for x in last.get("sent") or [] if x not in shown), *shown])        # the last one shown is the last
     watched = _watch_before(t)
     if watched and _cancel_watch(t, watched):
         text += " ביטלתי את העדכון העתידי שפתחתי בטעות."

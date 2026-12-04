@@ -12,17 +12,21 @@ search found (when there was one), his message.
   False for what is happening now, for a live picture, for a fact about himself, and for a message that only talks to
   the assistant or says how it should behave ("תענה קצר", "תמיד תצרף הוכחה").
 - "want": "photo" when he asks for a picture, "video" for a clip (also when either will do), else "answer".
-- "same": true when he means the events your last search found ("של זה", "את כולם", "תראה לי אותם", "אין לך סרטון של זה?"). False when he asks
-  for something else, and when he says the clips were wrong: then search again, in the whole time he asked about.
+- "which": the numbers of the events your last search found that he means now: all of them for "של זה", "את כולם", "תראה לי",
+  "יש הוכחה?", "אין לך סרטון?"; one of them for "את האחרונה" (the newest), "את של הבוקר". [] when he asks about something
+  else, and when he says the clips were wrong: then search again, in the whole time he asked about. A new question is a new
+  search: it keeps no place and no day of the last one unless he points back to it ("ושם?", "ומה עם אתמול?").
 - "all": true when he asks for more than one or for every one ("את כולם", "סרטונים של זה", "את כל הפעמים").
 - "cameras": the keys of the places he means. A place he calls by what is there ("איפה הכלב ישן") is the camera whose
   names or known facts say so. [] when he names no place, or when you are not sure which one it is.
 - "from_day", "to_day": the dates to search, YYYY-MM-DD. "החודש האחרון" is 30 days back to today. "החודשים האחרונים",
   "אי פעם", "פעם", "מתי", or no time at all: from_day is "" (the whole journal). A message that only changes the time or
-  corrects the last search ("תחפש גם בשבוע שעבר") keeps the rest of the earlier request.
+  corrects the last search ("תחפש גם בשבוע שעבר") keeps the rest of the earlier request. "בלילה", "הלילה", "בבוקר", "בערב"
+  with no day is the last one: "היה מישהו בלילה?" is from yesterday to today, 22 to 5.
 - "from_hour", "to_hour": 0-24 when he limits the hour of day ("בלילה" 22 and 5, "בבוקר" 5 and 12), else -1 and -1.
 - "looking_for": what a camera would see, in one short English sentence: who, what they wear or carry, what they do. Never
-  why they do it: "מתי הגנן יצא להביא דשן" is "a man carries a sack out of the gate".
+  why they do it, and never the place (the cameras say it): "מתי הגנן יצא להביא דשן" is "a man carries a sack out". Anyone at
+  all ("היה מישהו?") is exactly "any person".
 - "words": words to find it in the descriptions, taken from "Words the descriptions use", in groups: a description fits when
   it has a word of EVERY group. One group for each thing that must be there (a colour, a thing worn or carried, an animal, an
   action), with EVERY word of the list the machine could use for it; no group for a person, a place, walking or leaving.

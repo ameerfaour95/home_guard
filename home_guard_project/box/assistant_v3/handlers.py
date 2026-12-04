@@ -245,6 +245,12 @@ def person_mark(t: Turn, act: Act, until_words: str = "") -> None:
         return told_presence(t, act, said, past)
     if act.routine:
         return camera_fact(t, act)
+    if not until_words and not act.until_quote:
+        from . import historian  # noqa: PLC0415
+
+        clip = historian.last_clip(t)
+        if clip:                               # "זה הבן שלי" about a clip of days ago: who was there, no "until when?"
+            return told_presence(t, act, said, None, clip)
     if km._ONE_OFF.search(f"{who} {act.quote}"):
         return alert_feedback(t, act)          # the postman, a delivery: a one-off closes the alert, never a mark
     house_wide = act.scope == "house" or act.camera == "house"
@@ -370,13 +376,23 @@ def _span_text(start: float, end: float) -> str:
     return hhmm(start) if hhmm(start) == hhmm(end) else f"{hhmm(start)}–{hhmm(end)}"
 
 
-def told_presence(t: Turn, act: Act, said: str, past: "re.Match[str]") -> None:
+_SHE = re.compile(r"(?<![א-ת])(?:ה?אישה|אשתי|אישתי|ה?בת|בתי|אמא|אימא|סבתא|אחותי|חמותי|ה?ש?כנה|ה?מנקה|ה?מטפלת)(?![א-ת])")
+
+
+def told_presence(t: Turn, act: Act, said: str, past: Optional["re.Match[str]"],
+                  clip: Optional[Dict[str, Any]] = None) -> None:
     """Keep what he told about the past - who, the days he said, the alert it was about - with a receipt and Undo
-    (owner_sightings.py). It changes no alert. The receipt line is what the reply says (agent._simple)."""
-    who = act.subject or said[:past.start()].strip() or act.quote
-    verb = (_PAST_VERB.search(said) or past).group(1) or "היה"
-    handle, entry = t.event_of(act)
-    days = osg.told_days(said, t.now) or osg.told_days(act.until_quote, t.now)
+    (owner_sightings.py). It changes no alert. The receipt line is what the reply says (agent._simple). *clip*: the past
+    event whose clip he was just shown, which is what he speaks of."""
+    who = act.subject or (said[:past.start()].strip() if past else "") or act.quote
+    if clip is not None:
+        verb = "הייתה" if _SHE.search(who) else "היה"
+        entry = {"ref": str((clip.get("alert_ids") or [""])[0]), "camera": clip.get("camera"), "ts": float(clip.get("start") or 0)}
+        days = None
+    else:
+        verb = (_PAST_VERB.search(said) or past).group(1) or "היה"
+        _, entry = t.event_of(act)
+        days = osg.told_days(said, t.now) or osg.told_days(act.until_quote, t.now)
     event_day = dt.datetime.fromtimestamp(float(entry.get("ts") or 0)).date() if entry else None
     if days is None:
         today = dt.datetime.fromtimestamp(t.now).date()
