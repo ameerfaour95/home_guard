@@ -71,6 +71,13 @@ def _deep_get(d: Dict[str, Any], *keys: str, default: Any = None) -> Any:
     return d
 
 
+def _names(value: Any) -> Tuple[str, ...]:
+    """A setting that is one name or a list of names; none / off / empty is no name."""
+    items = value if isinstance(value, (list, tuple)) else [value]
+    names = (str(x).strip() for x in items if x is not None and x is not False)
+    return tuple(n for n in names if n and n.lower() not in ("none", "off"))
+
+
 def _deep_merge(base: Dict[str, Any], overlay: Dict[str, Any]) -> Dict[str, Any]:
     """Return *base* with *overlay* merged in: nested dicts merge, other values replace."""
     merged = dict(base)
@@ -110,6 +117,8 @@ class Config:
     MAIN_STREAM_ENABLED: bool = True
     MAIN_STORE_FPS: float = 5.0
     MAIN_JPEG_QUALITY: int = 85
+    # Cameras that may be decoded in software (streams.MainStreamThread._no_frame): "all", or names / channels ("ch8").
+    MAIN_SOFTWARE_CAMERAS: Tuple[str, ...] = ("all",)
     CROP_PADDING: float = 0.3
     CROP_MIN_SIZE: int = 384
     CROP_EMA_ALPHA: float = 0.3
@@ -276,6 +285,7 @@ def load_config(
 
         MAIN_STREAM_ENABLED=bool(_deep_get(cfg_data, "main_stream", "enabled", default=True)),
         MAIN_STORE_FPS=float(_deep_get(cfg_data, "main_stream", "store_fps", default=5.0)),
+        MAIN_SOFTWARE_CAMERAS=_names(_deep_get(cfg_data, "main_stream", "software_cameras", default="all")),
         MAIN_JPEG_QUALITY=int(_deep_get(cfg_data, "main_stream", "jpeg_quality", default=85)),
         CROP_PADDING=float(_deep_get(cfg_data, "main_stream", "crop_padding", default=0.3)),
         CROP_MIN_SIZE=int(_deep_get(cfg_data, "main_stream", "crop_min_size", default=384)),

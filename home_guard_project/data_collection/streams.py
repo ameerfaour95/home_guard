@@ -301,6 +301,10 @@ class MainStreamThread:
             self._got_frame = False
             self.last_frame_ts = time.time()
 
+    def _may_use_software(self) -> bool:
+        """config.yaml ``main_stream.software_cameras`` names this camera ("ch8" is ``<site>_ch8``), or all."""
+        return any(n == "all" or self.name == n or self.name.endswith("_" + n) for n in self.cfg.MAIN_SOFTWARE_CAMERAS)
+
     def _no_frame(self) -> None:
         """The stream opened and gave no frame: choose the decoder for the next open.
 
@@ -308,7 +312,7 @@ class MainStreamThread:
         Eye only had the small sub stream there. Software costs about a quarter of a core per such stream, so a
         camera whose chip ever worked stays on the chip, and when software gives nothing either the chip is tried
         again (the camera or the recorder is the one that is silent)."""
-        if self._got_frame or self._chip_works:
+        if self._got_frame or self._chip_works or not self._may_use_software():
             return
         if self._software:
             self._software, self._empty_opens = False, 0

@@ -145,8 +145,9 @@ class ChipGivesNoPicturesTest(unittest.TestCase):
     """2026-12-04: the Intel chip opened the 1920x1080 main streams of cameras 2, 5 and 8 and gave no frame at all, so
     the Eye never had a close-up there. Such a reader decodes in software; one whose chip works never does."""
 
-    def _run(self, gives, seconds=1.0, until=None):
+    def _run(self, gives, seconds=1.0, until=None, software=("all",), name="ch2"):
         cfg = config.Config()
+        cfg.MAIN_SOFTWARE_CAMERAS = software
         cfg.FREEZE_RECONNECT_AFTER_SEC, cfg.RECONNECT_BACKOFF_START, cfg.RECONNECT_BACKOFF_MAX = 0.05, 0.01, 0.01
         made = []
 
@@ -155,7 +156,7 @@ class ChipGivesNoPicturesTest(unittest.TestCase):
             return made[-1]
 
         with mock.patch.object(streams.cv2, "VideoCapture", capture):
-            reader = streams.MainStreamThread(cfg, "rtsp://admin:s3cret@10.0.0.9/main", name="ch2")
+            reader = streams.MainStreamThread(cfg, "rtsp://admin:s3cret@10.0.0.9/main", name=name)
             deadline = time.monotonic() + seconds
             while time.monotonic() < deadline and not (until and until(reader, made)):
                 time.sleep(0.01)
@@ -175,6 +176,16 @@ class ChipGivesNoPicturesTest(unittest.TestCase):
         _, made = self._run(lambda chip: time.monotonic() - t0 < 0.2, 1.0)
         self.assertGreater(len(made), 3)
         self.assertTrue(all(c.chip for c in made))
+
+    def test_only_the_cameras_named_in_the_settings_may_use_software(self) -> None:
+        _, made = self._run(lambda chip: not chip, 1.0, software=("ch8",), name="house_ch2")
+        self.assertGreater(len(made), 3)
+        self.assertTrue(all(c.chip for c in made))
+        reader, _ = self._run(lambda chip: not chip, 3.0, until=lambda r, m: len(r.buf) >= 1, software=("ch8",), name="house_ch8")
+        self.assertGreaterEqual(len(reader.buf), 1)
+        self.assertEqual(config._names("none"), ())
+        self.assertEqual(config._names(["ch8"]), ("ch8",))
+        self.assertEqual(config._names("all"), ("all",))
 
     def test_when_software_gives_nothing_either_the_camera_is_at_fault_and_the_chip_is_tried_again(self) -> None:
         _, made = self._run(lambda chip: False, 2.0, until=lambda r, m: len(m) >= 5)

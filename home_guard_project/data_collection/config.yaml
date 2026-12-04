@@ -27,6 +27,10 @@ main_stream:
   enabled: true
   store_fps: 5.0            # buffer FPS (5 fps = smooth enough for VLM video clips)
   jpeg_quality: 85          # JPEG quality for in-memory buffer (85 = ~150 KB/frame)
+  # Cameras whose main stream may be decoded by the processor when the graphics chip gives no frame of it (about a
+  # quarter of a core each): all, none, or a list of channels. 2026-12-04: ch8 alone first, the box is at ~97% CPU;
+  # ch2 and ch5 have the same fault.
+  software_cameras: [ch8]
   # clip_window: ONE still window per clip - the box around every trigger box of the whole clip, padded - so
   # the person moves inside a still view (2026-10-09; a camera that pans and zooms with the person hides the
   # real movement). follow: the old per-frame crop (crop_padding / crop_ema_alpha), kept for the A/B.
