@@ -153,12 +153,26 @@ def _people_in(text: Any) -> int:
                           re.IGNORECASE) else 0
 
 
+_OURS = re.compile(r"(?<![א-ת])(?:שלנו|שלי|אצלנו|אצלי)(?![א-ת])")
+_THEIRS = re.compile(r"שכנ|שכן|רחוב|בניין|ציבורי|הבית ליד|לא שלנו|לא שלי|חניון|שטח פתוח|כביש|מדרכה|מגרש")
+
+
+def our_place(text: str) -> bool:
+    """A place of HIS ("פה התרנגולות שלנו"): remembered as a fact; what happens there still alerts. Only a neighbour's
+    or a public place is one the box keeps quiet about (2026-12-04: "our chickens are here" quieted camera 8)."""
+    text = str(text or "")
+    someone = re.search(r"(?<![א-ת])של (?=[א-ת])", text)           # "החניה של יוסי"; "התרנגולות במצלמה 8" is nobody's
+    return not _THEIRS.search(text) and (bool(_OURS.search(text)) or not someone)
+
+
 def place_fact(t: Turn, act: Act) -> None:
     from .. import place_facts  # noqa: PLC0415
 
     said = f"{act.subject} {act.quote}"
     if _crew(said) and not re.search(r"בית|חצר|חניה|שטח|מגרש|גינה|רחוב|בניין|שכנ", said):
         return person_mark(t, act)             # "המידע זה עובדים אצלי על הפרגולה" is people, not a place
+    if our_place(act.quote or act.subject):
+        return camera_fact(t, act)
     handle, entry = t.event_of(act)
     camera = t.camera_of(act)
     words = act.quote or act.subject

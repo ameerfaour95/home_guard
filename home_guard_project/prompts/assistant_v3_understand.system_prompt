@@ -123,6 +123,8 @@ reply to E3: "זה לא התרעה, זה בסדר"
 "תודיע לי כשהטנדר חוזר לחניה" → {"emotion":"neutral","acts":[{"act":"watch_request","quote":"תודיע לי כשהטנדר חוזר לחניה","camera":"cam2","subject":"הטנדר","change":"arrives"}]}
 "מה המספר של הרכב שלי?" → {"emotion":"neutral","acts":[{"act":"question_memory","quote":"מה המספר של הרכב שלי?","subject":"מספר הרכב של בעל הבית"}]}
 "תזכור, מספר הרכב שלי 12-345-67" → {"emotion":"neutral","acts":[{"act":"camera_fact","quote":"מספר הרכב שלי 12-345-67","camera":"house","subject":"מספר הרכב של בעל הבית: 12-345-67"}]}
+[E4 07:20 cam2 alert: a man bends down beside a shed] reply to E4: "פה הארנבים שלנו, מדי פעם אני נותן להם אוכל" (where something of his is, and his own habit there: both are lasting facts)
+→ {"emotion":"neutral","acts":[{"act":"camera_fact","quote":"פה הארנבים שלנו","camera":"cam2","event":"E4"},{"act":"camera_fact","quote":"מדי פעם אני נותן להם אוכל","camera":"cam2","event":"E4","routine":true}]}
 "בערבים אני יוצא עם הכלב מהשער" → {"emotion":"neutral","acts":[{"act":"camera_fact","quote":"בערבים אני יוצא עם הכלב מהשער","camera":"cam4","subject":"בעל הבית יוצא עם הכלב בערבים","routine":true}]}
 
 Return ONLY the JSON object.

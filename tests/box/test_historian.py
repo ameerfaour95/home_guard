@@ -47,6 +47,15 @@ class SelectTest(unittest.TestCase):
         self.assertEqual(hi.ungrounded("ב-12.10 ב-12:28", "11.10 ראשון 12:27 | פרגולה"), ["12:28", "12.10"])
 
 
+class OurPlaceTest(unittest.TestCase):
+    def test_only_the_neighbours_places_are_kept_quiet(self) -> None:
+        from home_guard_project.box.assistant_v3.handlers import our_place
+        for text in ("פה התרנגולות שלנו", "זה מיקום של התרנגולות שלנו", "המחסן שלי", "התרנגולות נמצאות במצלמה 8"):
+            self.assertTrue(our_place(text), text)
+        for text in ("זה הבית של השכן", "זו החניה של הבניין", "זה לא שלנו", "זו החניה של יוסי", "החצר של השכנים שלנו"):
+            self.assertFalse(our_place(text), text)
+
+
 class BackfillTest(unittest.TestCase):
     def test_dropped_events_come_back_once_under_the_new_site(self) -> None:
         with tempfile.TemporaryDirectory() as d:
