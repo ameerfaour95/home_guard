@@ -1236,7 +1236,7 @@ def prefetch(t: Turn) -> None:
 CAR_HISTORY_DAYS = 7.0
 
 
-def known_car_history(t: Turn, told: bool = False) -> None:
+def known_car_history(t: Turn, told: bool = False, days: float = CAR_HISTORY_DAYS) -> None:
     """"מה עם מנסור, הגיע היום?" / "האם מנסור החשמלאי היה פה בשבוע האחרון?" (2026-10-20 10:37-10:55): Mansour's car is
     known by its plate, but the answer came from the alert texts ("no identification of Mansour"), five times. When a
     history question names someone whose car he named, the plate reader's sightings of that car in the journal of
@@ -1262,7 +1262,7 @@ def known_car_history(t: Turn, told: bool = False) -> None:
     from ..brain.tools import _memory  # noqa: PLC0415
 
     memory = _memory(t.ctx)
-    since = t.now - CAR_HISTORY_DAYS * 86400.0
+    since = t.now - days * 86400.0
     rows: List[Dict[str, Any]] = []
     if memory is not None:
         try:
@@ -1277,6 +1277,7 @@ def known_car_history(t: Turn, told: bool = False) -> None:
     svc = car_plates.service()
     plate_cams = list(getattr(getattr(svc, "settings", None), "cameras", ()) or ())
     where = ", ".join(t.name(t.camera_now(c)) for c in plate_cams) or "המצלמות של הלוחיות"
+    span = "בשבוע האחרון" if days <= 7 else f"ב-{int(days)} הימים האחרונים"
     for car in hits:
         seen = sorted({(float(r.get("start") or 0), t.camera_now(str(r.get("camera") or "")))
                        for r in rows for e in (r.get("entities") or []) if isinstance(e, dict)
@@ -1285,9 +1286,9 @@ def known_car_history(t: Turn, told: bool = False) -> None:
         name = f"{kv.car_words(car)} {kv.owner_mask(car.get('plate'))} ({car.get('label')})"
         if seen:
             when = ", ".join(f"{clock(ts)}{_day_word(ts, t.now) or ' היום'} ב{t.name(cam)}" for ts, cam in seen[-6:])
-            t.plan.evidence.append(f"קורא הלוחיות של הקופסה זיהה את {name} בשבוע האחרון: {when}.")
+            t.plan.evidence.append(f"קורא הלוחיות של הקופסה זיהה את {name} {span}: {when}.")
         else:
-            t.plan.evidence.append(f"קורא הלוחיות של הקופסה לא זיהה את {name} בשבוע האחרון (הקורא עובד רק ביום ורק "
+            t.plan.evidence.append(f"קורא הלוחיות של הקופסה לא זיהה את {name} {span} (הקורא עובד רק ביום ורק "
                                    f"ב{where}). אולי הגיע ברכב אחר או חנה במקום שהקורא לא רואה.")
     if not told:                               # what he told about the person answers first (told_presence_evidence)
         t.plan.notes.append("ענה מהשורה של קורא הלוחיות: מתי ואיפה הרכב שלו זוהה, או שלא זוהה. אל תכתוב מספר מלא.")

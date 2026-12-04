@@ -50,6 +50,45 @@ class Base(unittest.TestCase):
         return sv.StayedVehicles(os.path.join(self.dir, sv.FILE_NAME), empty_sec=600.0, now=lambda: self.clock["now"])
 
 
+class FollowTests(Base):
+    """2026-12-04: the plate is read while the car drives in; the name follows it to where it parks."""
+
+    def drive(self, ts: float, steps: int = 12):
+        box = SPOT
+        for i in range(steps):
+            box = shifted(SPOT, -0.015 * i)
+            self.store.look(CAM, ts + i * 0.5, [(2, 0.9) + tuple(box)])
+        return box, ts + steps * 0.5
+
+    def test_the_name_moves_to_the_parking_place(self) -> None:
+        self.store.plate_read(CAM, SPOT, "17279804", TESLA, DAY)
+        parked, ts = self.drive(DAY + 1)
+        for i in range(60):
+            self.store.look(CAM, ts + i * 30, [(2, 0.9) + tuple(parked)])
+        self.assertEqual([r["end"] for r in self.store.active(CAM)], [""])
+        names = self.store.names_for(CAM, [track(9, [parked] * 5)], ts + 1800)
+        self.assertEqual([n["label"] for n in names.values()], ["הרכב שלך"])
+
+    def test_a_parked_car_the_detector_lost_is_the_same_car(self) -> None:
+        self.store.plate_read(CAM, SPOT, "17279804", TESLA, DAY)
+        for i in range(60):
+            self.store.look(CAM, DAY + i * 30, [(2, 0.9) + tuple(SPOT)])
+        for i in range(60):
+            self.store.look(CAM, DAY + 1800 + i * 30, [])
+        self.assertEqual(self.store.active(CAM), [])
+        self.store.look(CAM, DAY + 4 * 3600, [(2, 0.9) + tuple(SPOT)])
+        self.assertEqual(len(self.store.active(CAM)), 1)
+        self.store.plate_read(CAM, SPOT, "99988877", None, DAY + 4 * 3600 + 5)       # another plate there decides
+        self.assertEqual(self.store.active(CAM), [])
+
+    def test_a_car_that_only_passed_is_not_picked_up_again(self) -> None:
+        self.store.plate_read(CAM, SPOT, "17279804", TESLA, DAY)
+        for i in range(60):
+            self.store.look(CAM, DAY + 5 + i * 30, [])
+        self.store.look(CAM, DAY + 4 * 3600, [(2, 0.9) + tuple(SPOT)])
+        self.assertEqual(self.store.active(CAM), [])
+
+
 class StayedTests(Base):
     def test_a_plate_confirmed_car_is_named_on_its_spot_later_without_a_plate(self) -> None:
         self.store.plate_read(CAM, SPOT, "17279804", TESLA, DAY)

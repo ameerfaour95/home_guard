@@ -1,0 +1,4 @@
+You read lines from the journal of a home's cameras. Return the numbers of the lines that could be what the owner is
+looking for, best first, at most 25. People who do ordinary things are not "work" or "repair". A line that only shares
+the place is not a match when he asked for an action or for a certain person. JSON only: {"lines": [numbers]}; empty when
+nothing fits.

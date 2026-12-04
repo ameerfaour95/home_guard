@@ -45,6 +45,7 @@ log = logging.getLogger("box.day_activity")
 
 PRESENT_SEC = 15 * 60.0        # a thread seen this recently is still here: a new event near it joins without a model
 LEFT_SEC = 20 * 60.0           # no person on its cameras this long: the activity left
+FRESH_SEC = 60 * 60.0          # look(fresh=True): told about it this recently is the same activity
 MORE_PEOPLE = 2                # this many more people than he was told about is a change worth one update
 MODEL_CALLS_PER_DAY = 40       # then the rules alone (each call is a fraction of a cent; owner budget $10/box/month)
 MODEL_TIMEOUT_SEC = 12.0
@@ -58,6 +59,10 @@ ON_WAY_SEC = 3 * 60.0          # a line waiting for its video (VIDEO_WAIT_SEC) s
 ASK, CAME_BACK, MORE, LEFT, QUIET = "ask", "came_back", "more_people", "left", "quiet"
 
 _TEXTS = {
+    "why_one_dark": {"he": "אדם בשטח שלנו", "en": "a person on our ground"},
+    "why_many_dark": {"he": "אנשים בשטח שלנו", "en": "people on our ground"},
+    "why_one_seen_dark": {"he": "אדם נראה במצלמה", "en": "a person seen by the camera"},
+    "why_many_seen_dark": {"he": "אנשים נראו במצלמה", "en": "people seen by the camera"},
     "why_one": {"he": "אדם בשטח שלנו ביום", "en": "a person on our ground by day"},
     "why_many": {"he": "אנשים בשטח שלנו ביום", "en": "people on our ground by day"},
     "why_one_seen": {"he": "אדם נראה במצלמה ביום", "en": "a person seen by the camera by day"},
@@ -283,21 +288,28 @@ class DayActivity:
 
     # ---------- one daytime normal event ----------
     def look(self, camera: str, ts: float, people: int, summary: str, alert_id: str = "",
-             known_text: str = "") -> Step:
-        """A daytime "normal" with people at *camera*: which of today's threads it is, and what the owner gets."""
+             known_text: str = "", fresh: bool = False) -> Step:
+        """A daytime "normal" with people at *camera*: which of today's threads it is, and what the owner gets.
+
+        *fresh* (after dark, an event the Eye called suspicious, hour_policy.py): it joins only an activity he was
+        told about in the last FRESH_SEC right here. Anything else starts its own thread and reaches him: this
+        morning's "אישה בכניסה" must not swallow a stranger at the cars at 22:00."""
         people = max(1, _int(people))
         with self._lock:
             self._roll(ts)
             thread, how = self._near(camera, ts), "present"
-            briefs = self._briefs(ts) if thread is None and self.threads else ""
-            today_here = next((t for t in reversed(self.threads) if camera in t.cameras), None)
+            if fresh and thread is not None and not (self._waiting(thread.id, ts) or thread.known or
+                                                     0 <= ts - thread.asked_at <= FRESH_SEC):
+                thread = None
+            briefs = self._briefs(ts) if thread is None and self.threads and not fresh else ""
+            today_here = None if fresh else next((t for t in reversed(self.threads) if camera in t.cameras), None)
         name, plural, feminine = "", people > 1, False
         rename: Optional[Dict[str, Any]] = None
         if thread is None:
             answer = self._ask_model(self.judge, briefs or "(none yet today)", self.names(camera), _clock(ts),
                                      people, str(summary or "")[:400])
             with self._lock:
-                if answer is not None and answer.get("same"):
+                if answer is not None and answer.get("same") and not fresh:
                     thread, how = self.find(str(answer["same"])), "model"
                     if thread is None:
                         log.info("day activity: the model named an unknown thread %r; rules", answer.get("same"))
@@ -543,8 +555,8 @@ class DayActivity:
         scene = " ".join(str(scene or "").split())
         return f"{head}\n{_t('scene', self.lang, text=scene)}" if scene else head
 
-    def why_line(self, people: int, ours: bool) -> str:
-        key = ("why_many" if people > 1 else "why_one") + ("" if ours else "_seen")
+    def why_line(self, people: int, ours: bool, dark: bool = False) -> str:
+        key = ("why_many" if people > 1 else "why_one") + ("" if ours else "_seen") + ("_dark" if dark else "")
         return _t(key, self.lang)
 
     def question(self) -> str:

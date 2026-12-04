@@ -88,8 +88,12 @@ class GroundOfTest(unittest.TestCase):
         self.assertTrue(g.off_our_ground)
 
     def test_too_few_looks_on_the_neighbours_ground_stay_unknown(self) -> None:
-        g = gr.ground_of([walk([0.8, 0.8])], yard_and_neighbour())
+        g = gr.ground_of([walk([0.55, 0.55])], yard_and_neighbour())       # beside our border: it could be a way in
         self.assertEqual(g.on, "")
+
+    def test_two_looks_deep_in_the_neighbours_yard_are_the_neighbours(self) -> None:
+        # 2026-11-22 18:10 ch2: two looks beside the neighbour's house went out as suspicious
+        self.assertEqual(gr.ground_of([walk([0.8, 0.8])], yard_and_neighbour()).on, "neighbour")
 
     def test_the_rest_of_a_confirmed_map_is_the_neighbours(self) -> None:
         scene = sm.SceneMap("cam", areas=(sm.Area("yard", sm.MINE, "yard", LEFT),), rest=sm.WATCH,
@@ -109,7 +113,8 @@ class GroundOfTest(unittest.TestCase):
         g = gr.ground_of([walk([0.8, 0.75, 0.7, 0.6, 0.55, 0.45, 0.4, 0.35, 0.3])], scene)
         self.assertTrue(g.crossed_inward)
         self.assertEqual((g.entered_from, g.from_ground), ("", ""))
-        self.assertEqual(gr.entered_text(g, "he"), "נכנס אל השטח שלנו דרך railing")
+        self.assertEqual(gr.entered_text(g, "he"), "נכנס אל השטח שלנו (דרך railing)")
+        self.assertEqual(gr.entered_text(gr.Ground(crossed_inward=True, line="the boundary 2"), "he"), "נכנס אל השטח שלנו")
 
 
 class ActionTest(unittest.TestCase):

@@ -110,7 +110,7 @@ class WorkerTest(unittest.TestCase):
         looks = [(NIGHT, [(0, 0.9, 0.70, 0.2, 0.80, 0.6)]), (NIGHT + 5, [(0, 0.9, 0.72, 0.2, 0.82, 0.6)])]
         with mock.patch.object(sm, "load_scene_map", return_value=scene) as load:
             job, _, backend = self.run_worker(answer(), scene_looks=looks)
-        load.assert_called_once_with(CAM)
+        load.assert_called_with(CAM)                # the zone facts, and whose ground it was
         situation = backend.analyze.call_args.kwargs["situation"]
         self.assertEqual(situation.zone_facts, "ZONE FACTS (from code): person 1 is in 'road' (public) for 5s")
         self.assertEqual(situation.camera_role, "private")

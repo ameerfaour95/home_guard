@@ -9,6 +9,10 @@ with the vehicle's spot:
 
 - **Kept alive** by every detector look at that camera (:meth:`StayedVehicles.look`, from the guard loop, IR looks
   included): a vehicle box overlapping the spot by ``KEEP_IOU`` or more is the car still there.
+- **Followed** (2026-12-04): the plate is read while the car still drives in, so a fixed spot was empty a minute later
+  and the name was gone (25 of 25 times, 19 Oct - 3 Dec). The spot moves with the car, look by look, to where it parks.
+- **Picked up again**: a car that stood ``REST_SEC`` on its last spot and was then lost by the detector (a plant, a
+  post, rain) is the same car when a vehicle is seen on that spot within ``RETURN_SEC``; a plate read there decides.
 - **Named**: a vehicle the tracker followed in a later alert, at that camera, whose box sits on the spot (median box,
   IoU >= ``STAY_IOU``) is called by his words in the alert text and on the event ("since HH:MM" in the meta). Naming
   only: the alert's level never changes.
@@ -42,6 +46,8 @@ KEEP_IOU = 0.4              # the car still there in a detector look (boxes jitt
 LEFT_IOU = 0.2              # a vehicle that started on the spot and ends this far off it has left
 EMPTY_SEC = 15 * 60.0       # box.yaml stayed_empty_min: the spot empty this long ...
 EMPTY_LOOKS = 30            # ... over at least this many looks (a camera that was not looking says nothing)
+REST_SEC = 10 * 60.0         # stood this long on one spot: parked
+RETURN_SEC = 12 * 3600.0     # a parked car lost by the detector and seen again on its spot this soon is the same car
 RESTART_GAP_SEC = 30 * 60.0  # at start: an identity not seen for this long is not trusted any more
 SAVE_EVERY_SEC = 120.0
 ENDED_KEPT = 40
@@ -190,14 +196,33 @@ class StayedVehicles:
         the camera holds no identity."""
         with self._lock:
             rows = self._active(camera)
-            if not rows:
+            lost = [r for r in self._rows if r.get("camera") == camera and r.get("ended_at") and r.get("parked")
+                    and r.get("end") == "the spot is empty" and 0 <= ts - float(r.get("last_seen") or 0) <= RETURN_SEC]
+            if not rows and not lost:
                 return
             boxes = [tuple(float(v) for v in d[2:6]) for d in detections or ()
                      if len(d) >= 6 and int(d[0]) in VEHICLE_CLASSES]
             changed = False
+            for r in lost[-1:]:
+                if any(x.get("vehicle_id") == r.get("vehicle_id") for x in self._active()) or not any(
+                        iou(r["box"], b) >= STAY_IOU for b in boxes):
+                    continue                      # it was seen elsewhere since, or the spot is still empty
+                r.update(ended_at=0.0, end="", last_seen=float(ts), empty_since=0.0, empty_looks=0)
+                log.info("stayed: %s is on its spot at %s again", r.get("label"), camera)
+                rows, changed = rows + [r], True
+            taken: List[Box] = []
             for r in rows:
-                if any(iou(r["box"], b) >= KEEP_IOU for b in boxes):
-                    r.update(last_seen=float(ts), empty_since=0.0, empty_looks=0)
+                near = max((b for b in boxes if b not in taken), key=lambda b: iou(r["box"], b), default=None)
+                if near is not None and iou(r["box"], near) >= KEEP_IOU:
+                    taken.append(near)
+                    rest = r.get("rest_box") or r["box"]
+                    if iou(rest, near) < STAY_IOU:
+                        r.update(rest_box=list(near), rest_since=float(ts), parked=False)      # it moves
+                    elif not r.get("rest_since"):
+                        r.update(rest_box=list(r["box"]), rest_since=float(ts))
+                    elif ts - float(r["rest_since"]) >= REST_SEC:
+                        r["parked"] = True
+                    r.update(box=list(near), last_seen=float(ts), empty_since=0.0, empty_looks=0)
                     continue
                 if not r.get("empty_since"):
                     r["empty_since"] = float(ts)
@@ -231,6 +256,11 @@ class StayedVehicles:
                     continue
                 scored = max(((iou(r["box"], mid), r) for r in rows), key=lambda x: x[0])
                 left = None
+                if scored[0] < STAY_IOU:
+                    # The spot followed the car while this alert was read: a track that ends on it is the car.
+                    ends = max(((iou(r["box"], boxes[-1]), r) for r in rows), key=lambda x: x[0])
+                    if ends[0] >= STAY_IOU:
+                        scored = ends
                 if scored[0] < STAY_IOU:
                     starts = max(((iou(r["box"], boxes[0]), r) for r in rows), key=lambda x: x[0])
                     if starts[0] >= STAY_IOU and iou(starts[1]["box"], boxes[-1]) < LEFT_IOU:

@@ -66,7 +66,7 @@ REST_NAME = "rest of the picture"          # the implicit area outside every are
 NEAR_AREA = 0.03                           # an area this close (picture widths) is where the point is
 AGREE_DISTANCE = 0.15                      # a line's side counts only when an area this close agrees with it
 SIDE_NAMES = {MINE: "our side", NEIGHBOUR: "the neighbour's side", PUBLIC: "the street side"}
-_STAND_IN = re.compile(r"(?:drawn )?area \d+", re.IGNORECASE)
+_STAND_IN = re.compile(r"(?:drawn )?area \d+|the boundary(?: \d+)?", re.IGNORECASE)
 
 
 def owner_given(name: str) -> bool:

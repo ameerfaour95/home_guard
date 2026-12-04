@@ -2627,11 +2627,15 @@ def _alert_ground(job: Optional[AlertJob], camera: str, reason: str) -> Dict[str
     something done): ``ground.Ground.record()`` plus ``action``, or {} without a map, without tracks, or on any
     failure (the alert then goes on as before)."""
     tracks = getattr(job, "tracker_tracks", None) if job is not None else None
-    if not tracks:
+    looks = getattr(job, "scene_looks", None) if job is not None else None
+    if not tracks and not looks:
         return {}
     try:
         from . import ground, scene_map  # noqa: PLC0415
 
+        if not tracks:
+            # The live tracker had nobody (2026-11-20 17:18 ch5, the neighbour's yard went out): the crop's own looks.
+            tracks = scene_map.tracks_from_detections(looks)
         where = ground.ground_of(tracks, scene_map.load_scene_map(camera))
         if where == ground.UNKNOWN:
             return {}
@@ -2891,9 +2895,11 @@ def start_day_activity(box_settings: Mapping[str, Any], env: Mapping[str, str], 
 
 
 def day_activity_out_of_scope(label: str, event: Any, where: Optional[Mapping[str, Any]], people: int,
-                              alert_on: Sequence[str], alert_ts: float, store: Any) -> str:
+                              alert_on: Sequence[str], alert_ts: float, store: Any, told: bool = False) -> str:
     """Why this alert is not a day activity ("" = it is): daylight, the Eye's "normal" kept quiet by the event book,
-    someone in view at a camera that alerts on people, and not on the neighbour's or public ground."""
+    someone in view at a camera that alerts on people, and not on the neighbour's or public ground. *told*: the Eye
+    called it suspicious, or someone came onto our ground, and the hour made it ordinary (hour_policy.py): told after
+    dark too."""
     ground = where or {}
     if store is None:
         return "day activity off"
@@ -2905,7 +2911,7 @@ def day_activity_out_of_scope(label: str, event: Any, where: Optional[Mapping[st
         return "not our ground"
     if "person" not in alert_on or people <= 0:
         return "no person to tell about"
-    if store.is_dark(alert_ts):
+    if store.is_dark(alert_ts) and not told:
         return "dark"
     return ""
 
@@ -2925,17 +2931,20 @@ def _day_scene(summary: str, summary_owner: str, camera: str, shown: str, lang: 
 def _day_activity_look(camera: str, alert_ts: float, label: str, people: int, summary: str, summary_owner: str,
                        event: Any, where: Optional[Mapping[str, Any]], alert_on: Sequence[str], job: Any,
                        frames: Sequence[Any], alert_id: str, lang: str, box_settings: Dict[str, Any],
-                       env: Dict[str, str], assistant: Any = None) -> Optional[Dict[str, Any]]:
+                       env: Dict[str, str], assistant: Any = None, told: bool = False) -> Optional[Dict[str, Any]]:
     """A daytime normal the event book kept quiet: which of today's activities it is, and its message when the owner
     gets one (day_activity.DayActivity.look). The record for the clip's meta, or None out of scope. Never raises."""
     store = DAY_ACTIVITY
-    if day_activity_out_of_scope(label, event, where, people, alert_on, alert_ts, store):
+    if day_activity_out_of_scope(label, event, where, max(people or 0, 1 if told else 0), alert_on, alert_ts, store,
+                                 told):
         return None
+    people, dark = max(people or 0, 1), store.is_dark(alert_ts)
     try:
         from . import day_activity  # noqa: PLC0415
 
         known = EVENTS.known_covers(camera, alert_ts, people) if EVENTS is not None else None
-        step = store.look(camera, alert_ts, people, summary, alert_id, known.text if known is not None else "")
+        step = store.look(camera, alert_ts, people, summary, alert_id, known.text if known is not None else "",
+                          **({"fresh": True} if told and dark else {}))
         out = step.record()
         if not step.sends:
             return out
@@ -2945,7 +2954,8 @@ def _day_activity_look(camera: str, alert_ts: float, label: str, people: int, su
         if step.action == day_activity.ASK:
             from .describer import compose  # noqa: PLC0415
 
-            why = store.why_line(people, (where or {}).get("on") == "mine")
+            why = store.why_line(people, (where or {}).get("on") == "mine" or bool((where or {}).get("entered")),
+                                 *([True] if dark else []))
             cars = _car_entities(job, alert_id)          # a car he named: "CAR1 · הרכב של החשמלאי מנסור"
             text = f"{compose('activity', shown, _clock_hhmm(alert_ts), scene, cars, why, lang)}\n{store.question()}"
             markup = json.dumps(store.buttons(step.thread["id"]))
@@ -2968,7 +2978,7 @@ def _day_activity_look(camera: str, alert_ts: float, label: str, people: int, su
             # what its buttons answer for, so it is filed only here. Never raises.
             try:
                 sent = _send_day_line(text, box_settings, env, image=image, markup=markup, reply_to=reply_to,
-                                      assistant=assistant, ref=ref, video=video)
+                                      assistant=assistant, ref=ref, video=video, silent=not dark)
                 if sent is not None:
                     store.sent(thread_id, action, people, alert_ts, *sent)
                 else:
@@ -3004,8 +3014,9 @@ def _clock_hhmm(ts: float) -> str:
 
 def _send_day_line(text: str, box_settings: Dict[str, Any], env: Dict[str, str], image: bytes = b"",
                    markup: Optional[str] = None, reply_to: Optional[Dict[str, Any]] = None, assistant: Any = None,
-                   ref: Optional[Dict[str, Any]] = None, video: str = "") -> Optional[Tuple[str, int]]:
-    """Send one day activity message without a sound: the clip *video* with the text as its caption when there is
+                   ref: Optional[Dict[str, Any]] = None, video: str = "",
+                   silent: bool = True) -> Optional[Tuple[str, int]]:
+    """Send one day activity message without a sound (*silent* False after dark, owner 2026-10-22): the clip *video* with the text as its caption when there is
     one (2026-10-22), else the photo when there is one, else the text. A chat the video does not reach gets the
     photo. Each delivered message is filed with the assistant (a reply to it is about that clip and that activity)
     and noted in its chat. Returns the first ``(chat_id, message_id)``, or None when nothing was delivered."""
@@ -3016,12 +3027,12 @@ def _send_day_line(text: str, box_settings: Dict[str, Any], env: Dict[str, str],
     extra = {"reply_to": reply_to} if reply_to else {}
     caption = text[:CAPTION_LIMIT]
     if video:
-        res = telegram_notify.send_video(cfg, video, caption, silent=True, reply_markup=markup, image=image, **extra)
+        res = telegram_notify.send_video(cfg, video, caption, silent=silent, reply_markup=markup, image=image, **extra)
         as_video = any(r.get("ok") and r.get("video") for r in (res.get("results") or []) if isinstance(r, dict))
         log.info("day activity message %s", "went out as its video" if as_video else "did not go out as its video")
     else:
-        res = (telegram_notify.send_photo(cfg, image, caption, silent=True, reply_markup=markup, **extra) if image
-               else telegram_notify.send_message(cfg, text, silent=True, reply_markup=markup, **extra))
+        res = (telegram_notify.send_photo(cfg, image, caption, silent=silent, reply_markup=markup, **extra) if image
+               else telegram_notify.send_message(cfg, text, silent=silent, reply_markup=markup, **extra))
     if not (isinstance(res, dict) and res.get("sent")):
         return None
     first = _first_message(res)
@@ -3479,6 +3490,21 @@ def _worker(backend, box_settings, env, settings: AlertSettings,
             label = shown_label = "normal"
             cmd = LABEL_COMMANDS[label]
             decision.update(label=label, final_label=label, downgraded="presence only")
+        # Outside 00:00-05:00 a "suspicious" is only an act that is wrong whoever does it; the rest is told as an
+        # ordinary activity (hour_policy.py, owner 2026-10-22 and 2026-12-04: "always say חשוד").
+        from . import hour_policy  # noqa: PLC0415
+
+        night = hour_policy.is_night(alert_ts, hour_policy.hours_of(box_settings))
+        told_plain = False
+        # Only where the neutral message exists (day_activity.py): without it a lowered alert would reach nobody.
+        neutral = DAY_ACTIVITY is not None and EVENTS is not None and "person" in alert_on
+        if (label == "suspicious" and not fact and neutral
+                and hour_policy.lowers(label, f"{why} {reason} {summary}", alert_ts, hour_policy.hours_of(box_settings))):
+            log.info("[%s] suspicious outside the night, nothing clearly wrong (%s); normal", camera_name, why or reason)
+            label = shown_label = "normal"
+            cmd = LABEL_COMMANDS[label]
+            decision.update(label=label, final_label=label, downgraded="ordinary at this hour")
+            told_plain = True
         # Lingering is a question of time, which the tracker measures (stage 2b): a "suspicious" only for loitering /
         # standing / looking around waits up to 20 s for the investigator. A house note's verdict and an escalation
         # are left alone.
@@ -3563,8 +3589,10 @@ def _worker(backend, box_settings, env, settings: AlertSettings,
             decision["baseline"] = usual
             if job is not None:
                 job.input_meta["baseline"] = usual
+        # Coming onto our ground is a 🟡 only at night; before midnight it is told as an ordinary activity.
+        came_in = bool(where.get("entered")) and label == "normal" and not night and neutral
         event = None if muted else _event_decision(camera_name, alert_ts, label, people, summary, alert_id,
-                                                   entity_args, where,
+                                                   entity_args, dict(where, entered=False) if came_in else where,
                                                    usual if usual.get("raise") and label == "normal" else None,
                                                    ai_failed=ai_failed,
                                                    detector_people=_detector_people(job) if ai_failed else 0)
@@ -3582,7 +3610,7 @@ def _worker(backend, box_settings, env, settings: AlertSettings,
                 log.info("[%s] baseline: a quiet message (%s)", camera_name, usual.get("text_en"))
         if event is not None:
             _keep_keyframe(event.session_id, job, frames)
-        if where.get("entered") and label == "normal" and (event is None or event.notify):
+        if where.get("entered") and label == "normal" and not came_in and (event is None or event.notify):
             from .ground import entered_text, from_record  # noqa: PLC0415
 
             label = shown_label = "suspicious"
@@ -3604,7 +3632,7 @@ def _worker(backend, box_settings, env, settings: AlertSettings,
             # By day an ordinary activity is one neutral message, then only its changes (day_activity.py).
             day = _day_activity_look(camera_name, alert_ts, label, people or _detector_people(job), summary,
                                      summary_owner, event, where, alert_on, job, frames, alert_id, lang,
-                                     box_settings, env, assistant)
+                                     box_settings, env, assistant, **({"told": True} if told_plain or came_in else {}))
             if status is not None:
                 status.decision(camera_name, labels, summary, cmd, sent=False, held=event.reason, label=label)
             if job is not None:

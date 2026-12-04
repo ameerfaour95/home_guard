@@ -28,6 +28,7 @@ from typing import Any, Dict, Optional, Sequence
 
 from . import scene_map as sm
 
+BORDER = 0.1               # a one- or two-look visit this close to our ground says nothing (picture widths)
 WHOLE_SHARE = 0.8          # this much of a person's foot points on someone else's ground is "their whole visit"
 
 
@@ -89,7 +90,13 @@ def ground_of(tracks: Sequence[Any], scene: Any) -> Ground:
         # Counted by ground, not by area: a walk through several of the neighbour's areas is still a visit there
         # (owner, 2026-10-21 09:35 ch2: areas 7, 1, 1, 7 and the neighbour's side - never 3 looks in a row in one
         # area, so it went out as unknown). The tracker's inertia stays: at least ENTRY_LOOKS looks there.
-        if len(off) >= max(ENTRY_LOOKS.get("person", 1), WHOLE_SHARE * len(points)):
+        # A visit too short for that (one or two looks) counts when every look was inside a drawn area of theirs
+        # (2026-11-22 18:10 ch2: two looks beside the neighbour's house went out as suspicious).
+        short = len(points) < ENTRY_LOOKS.get("person", 1) and len(off) == len(points) and all(
+            scene.ground_at((x, y))[1] == "area" for _, x, y in points) and not any(
+            a.ground == sm.MINE and sm.polygon_distance((x, y), a.points) < BORDER for a in scene.areas
+            for _, x, y in points)
+        if short or len(off) >= max(ENTRY_LOOKS.get("person", 1), WHOLE_SHARE * len(points)):
             ons.append(sm.NEIGHBOUR if any(a.ground == sm.NEIGHBOUR for a in off) else sm.PUBLIC)
         else:
             ons.append("")
@@ -144,7 +151,7 @@ def entered_text(ground: Ground, lang: str = "he") -> str:
     elif ground.from_ground == sm.NEIGHBOUR:
         text = "נכנס מהצד של השכן אל השטח שלנו" if he else "came in from the neighbour's side onto our ground"
     else:
-        return (f"נכנס אל השטח שלנו דרך {ground.line}" if he else f"came onto our ground across {ground.line}")
-    if ground.line:
+        text = "נכנס אל השטח שלנו" if he else "came onto our ground"
+    if ground.line and sm.owner_given(ground.line):
         text += f" (דרך {ground.line})" if he else f" (across {ground.line})"
     return text

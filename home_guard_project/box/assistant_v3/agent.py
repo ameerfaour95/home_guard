@@ -32,6 +32,7 @@ from . import arrival
 from . import vehicles
 from . import context as cx
 from . import handlers as hd
+from . import historian
 from . import prompts
 from ...prompts import fill, load
 from .acts import SCHEMA, Act, Understanding, quoted, validate
@@ -169,6 +170,8 @@ class AssistantV3(OwnerAgentV2):
         except Exception as exc:  # noqa: BLE001
             log.warning("v3 car naming failed: %s", exc, exc_info=True)
             trace.append(f"car naming failed: {exc}")
+        if historian.asks(turn) == "media":
+            self._history(turn, usage, trace)      # a picture of the past: the journal, never a live one
         # ---- ACT ----
         for act in und.acts:
             fn = hd.HANDLERS.get(act.act)
@@ -188,8 +191,11 @@ class AssistantV3(OwnerAgentV2):
                 turn.plan.final = story
             elif story == "":
                 turn.plan.done.append("נשלח הסרטון שביקש מהסיפור של היום.")
+        if turn.plan.final is None and historian.asks(turn) == "question":
+            self._history(turn, usage, trace)
         try:
-            hd.prefetch(turn)
+            if turn.plan.final is None:
+                hd.prefetch(turn)
         except Exception as exc:  # noqa: BLE001
             log.warning("v3 prefetch failed: %s", exc)
         if box.known_cars:
@@ -533,6 +539,21 @@ class AssistantV3(OwnerAgentV2):
             note = "הערת הבודק: " + str(got.get("problem") or "") + ". " + str(got.get("fix"))
             return sanitize(note, list(turn.cams.ids), turn.ctx.lang)
         return ""
+
+    def _history(self, turn: hd.Turn, usage: Dict[str, List[int]], trace: List[str]) -> bool:
+        """A question about the past, or a past picture, from the whole journal (historian.py)."""
+        evidence, notes = list(turn.plan.evidence), list(turn.plan.notes)
+        done = False
+        try:
+            # what he told about the person, and the plate reader's sightings of a car he named, as evidence
+            hd.known_car_history(turn, told=hd.told_presence_evidence(turn), days=90)
+            done = historian.answer(turn, self.writer, self.writer, usage, trace)
+        except Exception as exc:  # noqa: BLE001 - the writer still answers
+            log.warning("v3 history failed: %s", exc, exc_info=True)
+            trace.append(f"history failed: {exc}")
+        if not done:                               # the writer collects its own, for its own window
+            turn.plan.evidence, turn.plan.notes = evidence, notes
+        return done
 
     def _find_clip(self, request: str, lines: List[str], usage: Dict[str, List[int]],
                    trace: List[str]) -> Tuple[bool, int]:
