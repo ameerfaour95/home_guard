@@ -142,6 +142,17 @@ class Watches:
         return [r for r in _read(self.path) if float(r.get("until") or 0) > now
                 and (not chat_id or r.get("chat_id") == str(chat_id))]
 
+    def cancel(self, watch_id: str) -> bool:
+        """The watch is closed (it was opened from a question about the past). True when it was there."""
+        with _lock:
+            rows = _read(self.path)
+            keep = [r for r in rows if r.get("id") != watch_id]
+            if len(keep) == len(rows):
+                return False
+            _write(self.path, keep)
+        log.info("Watch %s cancelled", watch_id)
+        return True
+
     # -- the checks ---------------------------------------------------------------------------------------------------
     def tick(self) -> None:
         now = float(self.now())

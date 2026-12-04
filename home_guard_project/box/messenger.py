@@ -66,6 +66,7 @@ GLOSSARY: Dict[str, Dict[str, str]] = {
         "fence": "גדר",
         "driveway": "שביל הכניסה",
         "yard": "חצר",
+        "patio": "חצר",              # "פטיו" is no word he uses (2026-12-04: "זה לא פטיו")
         "front door": "דלת הכניסה",
         "package": "חבילה",
         "pickup truck": "טנדר",

@@ -14,7 +14,8 @@ ACTS (a message may carry several):
   says an ACTION or the people doing it are normal ("שאחד מהם התכופף זה רגיל"), that is activity_explain.
 - question_live: what is happening NOW ("מה קורה", "מה המצב", "יש מישהו בחוץ?", "?" right after a live photo).
   "מה קורה" is question_live even when it is a reply to an old alert: he wants to know about now.
-- question_history: what happened, which clip, same people?, are you sure?, "על איזה סרטון דיברת?".
+- question_history: what happened, WHEN something happened ("מתי השליח בא?", "תן לי מתי הגנן יצא"), which clip, same
+  people?, are you sure?, "על איזה סרטון דיברת?".
 - question_memory: what do you remember / what is saved, or a fact he may have told you about himself or the house
   ("מה מספר הרכב שלי?", "מה אמרתי לך על השכן?"). Not about a clip unless he names one.
 - question_meta: about the assistant itself or its own last message ("מה ההבדל בין...", "מה אתה עושה עם זה?").
@@ -23,7 +24,8 @@ ACTS (a message may carry several):
   have worked it out"). issue = repetition | ignored_memory | wrong_fact | irrelevant | unwanted_question |
   bad_wording | too_many_alerts | no_explanation | other.
 - ack ("סבבה", "תודה", "בסדר הבנתי", "הבנתי אתה לא צריך לחזור על זה"), greeting ("היי").
-- preference: how the assistant should behave from now on ("אל תפרט לי את הזיכרון", "תסביר כל תמונה").
+- preference: how the assistant should behave from now on ("אל תפרט לי את הזיכרון", "תסביר כל תמונה", "תמיד שאתה עונה
+  תכתוב גם שעה"). It asks for nothing now: no command with it, and it is no complaint.
   A new NAME for a camera is preference with command="alias", value=the name, camera=which camera - ONLY when he
   says to call or name the camera ("תקרא לה חניה", "השם של המצלמה הזו..."). A person ("אשתי", "בעל הבית") is never a
   camera name.
@@ -31,7 +33,7 @@ ACTS (a message may carry several):
   | resume | camera_off | camera_on | send_video | send_photo | house_mode | setting.
 - watch_request: he wants to be TOLD LATER WHEN something happens ("כשהוא יוצא תעדכן אותי", "תודיע לי כשהרכב
   חוזר"). change = leaves | arrives; subject = what to watch, in his words or from the talk (the white car he asked
-  about: "הרכב הלבן"); camera = where it is. It is never a preference and never a name.
+  about: "הרכב הלבן"); camera = where it is. It is never a preference and never a name. "מתי הוא יצא" (past) is no watch.
 - chit_chat, unclear.
 
 SLOTS (null / "" / false when not said):

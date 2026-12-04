@@ -710,6 +710,8 @@ def photo_request(t: Turn) -> None:
         return
     if any(a.act == "command" and a.command in ("send_photo", "send_video") for a in t.und.acts):
         return
+    if t.und.has("preference"):
+        return                  # "תמיד שאתה אומר לי משהו תצרף סרטון או תמונה" (2026-12-04): a rule, no picture of now
     if not _PHOTO_ASK.search(t.text):
         # "לא של עכשיו יא מטומטם אני מתכוון שהם היו" (2026-10-12 11:44): no picture word, but it corrects the
         # picture he just asked for: the past one is sent
