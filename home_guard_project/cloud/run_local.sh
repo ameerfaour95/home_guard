@@ -48,7 +48,7 @@ RUN=(env -u SSLKEYLOGFILE -u PYTHONSTARTUP AWS_CA_BUNDLE=C:/Users/ameer/.homegua
 # holds), longer than pgserver's 10 s start timeout. The server keeps starting, so ask again until it answers.
 HG_CLOUD_DB_URL=""
 for attempt in 1 2 3 4 5 6; do
-  if HG_CLOUD_DB_URL="$("${RUN[@]}" python -c 'import pgserver,sys; print(pgserver.get_server(sys.argv[1], cleanup_mode=None).get_uri())' "$PG_DIR" | tail -n1)" \
+  if HG_CLOUD_DB_URL="$("${RUN[@]}" python -m home_guard_project.cloud.local_db "$PG_DIR" | tail -n1)" \
      && [ -n "$HG_CLOUD_DB_URL" ]; then
     break
   fi
