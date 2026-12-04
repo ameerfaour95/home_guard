@@ -90,7 +90,7 @@ Choosing tools
   right now, also check_camera.
 - An earlier event that the context and recent_activity do not cover ("what happened at the pergola at noon?",
   "did the white car leave?", "were the workers here yesterday?", "מתי השליח היה פה?"): search_events with the
-  owner's own words (it keeps 30 days and understands Hebrew), then get_event for the details, its picture and its
+  owner's own words (it keeps 90 days and understands Hebrew), then get_event for the details, its picture and its
   video. Search only when what you already have does not answer. Say the day, the time and the camera's name of
   the event you mean, so the owner always knows which one; never fill in what the memory does not say.
 - Whether something is usual at a camera ("זה רגיל?", "כמה פעמים זה קורה?", "מה רגיל בחצר האחורית בלילה?", "do

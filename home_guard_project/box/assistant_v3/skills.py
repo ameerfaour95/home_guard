@@ -8,7 +8,7 @@ are the same code the box runs today):
 - ``look_again(handle, question)``: the vision model looks again at a saved alert clip OR a live photo already
   sent, for one question; the answer is kept on the handle (never re-analysed on the next message);
 - ``recent_activity(camera, minutes)``: the box's sessions (who was where, from when to when);
-- ``search_history(query)``: 30 days of events by meaning;
+- ``search_history(query)``: 90 days of events by meaning;
 - ``send_clip(handle)`` / ``record_clip(camera)``: the video of an alert, or 10 live seconds.
 
 Budgets are code: a chat turn may make 3 tool calls in 8 s, an investigation 6 in 20 s; on the limit the writer
@@ -45,7 +45,7 @@ SCHEMAS = [
         {"handle": {"type": "string"}, "question": {"type": "string"}}, ["handle", "question"]),
     _fn("recent_activity", "The box's events (who was seen where, from when to when) in the last minutes, at one "
         "camera or all.", {"camera": {"type": "string"}, "minutes": {"type": "number"}}, []),
-    _fn("search_history", "Search 30 days of events by meaning (e.g. 'a man with a ladder at night').",
+    _fn("search_history", "Search 90 days of events by meaning (e.g. 'a man with a ladder at night').",
         {"query": {"type": "string"}}, ["query"]),
     _fn("send_clip", "Send the owner the video of a saved alert (handle E#).", {"handle": {"type": "string"}},
         ["handle"]),

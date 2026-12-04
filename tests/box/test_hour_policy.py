@@ -38,13 +38,14 @@ class PolicyTest(unittest.TestCase):
 
 
 class WorkerTest(GuardCase):
-    def work(self, hour: int, why: str, activity: bool = True):
+    def work(self, hour: int, why: str, activity: bool = True, policy: str = "on"):
         ts = at(hour)
         job = inf.AlertJob(camera=CAM, stem=f"{CAM}_{int(ts)}_alert", ts=ts, labels=["person"], input_meta={})
         told = mock.Mock(return_value={"action": "ask"})
         store = types.SimpleNamespace() if activity else None
         with mock.patch.object(inf, "DAY_ACTIVITY", store), mock.patch.object(inf, "_day_activity_look", told):
-            inf._worker(Backend(answer("suspicious", people=1, why=why, summary=why)), HE, {}, inf.AlertSettings(), CAM,
+            inf._worker(Backend(answer("suspicious", people=1, why=why, summary=why)),
+                        dict(HE, hour_policy=policy), {}, inf.AlertSettings(), CAM,
                         [np.zeros((4, 4, 3), np.uint8)] * 4, self.assistant, job)
         return job, told
 
@@ -57,6 +58,13 @@ class WorkerTest(GuardCase):
     def test_at_night_it_is_an_alert(self) -> None:
         self.work(2, "a person opens the door of a parked car")
         self.assertEqual(len(self.assistant.sent), 1)
+
+    def test_shadow_changes_nothing(self) -> None:
+        job, _ = self.work(21, "a person opens the door of a parked car", policy="shadow")
+        self.assertEqual(len(self.assistant.sent), 1)
+        self.assertEqual(job.alert["label"], "suspicious")
+        self.assertEqual(job.alert["hour_policy_shadow"], "would be normal")
+        self.assertTrue(hp.is_on({"hour_policy": True}) and not hp.is_on({}) and not hp.is_on(None))
 
     def test_without_the_neutral_message_nothing_is_lowered(self) -> None:
         self.work(21, "a person opens the door of a parked car", activity=False)

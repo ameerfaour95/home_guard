@@ -3498,13 +3498,18 @@ def _worker(backend, box_settings, env, settings: AlertSettings,
         told_plain = False
         # Only where the neutral message exists (day_activity.py): without it a lowered alert would reach nobody.
         neutral = DAY_ACTIVITY is not None and EVENTS is not None and "person" in alert_on
+        policy_on = hour_policy.is_on(box_settings)        # off = shadow: what it would do is logged, nothing changes
         if (label == "suspicious" and not fact and neutral
                 and hour_policy.lowers(label, f"{why} {reason} {summary}", alert_ts, hour_policy.hours_of(box_settings))):
-            log.info("[%s] suspicious outside the night, nothing clearly wrong (%s); normal", camera_name, why or reason)
-            label = shown_label = "normal"
-            cmd = LABEL_COMMANDS[label]
-            decision.update(label=label, final_label=label, downgraded="ordinary at this hour")
-            told_plain = True
+            log.info("[%s] suspicious outside the night, nothing clearly wrong (%s); %s", camera_name, why or reason,
+                     "normal" if policy_on else "shadow, kept")
+            if policy_on:
+                label = shown_label = "normal"
+                cmd = LABEL_COMMANDS[label]
+                decision.update(label=label, final_label=label, downgraded="ordinary at this hour")
+                told_plain = True
+            else:
+                decision["hour_policy_shadow"] = "would be normal"
         # Lingering is a question of time, which the tracker measures (stage 2b): a "suspicious" only for loitering /
         # standing / looking around waits up to 20 s for the investigator. A house note's verdict and an escalation
         # are left alone.
@@ -3590,7 +3595,7 @@ def _worker(backend, box_settings, env, settings: AlertSettings,
             if job is not None:
                 job.input_meta["baseline"] = usual
         # Coming onto our ground is a 🟡 only at night; before midnight it is told as an ordinary activity.
-        came_in = bool(where.get("entered")) and label == "normal" and not night and neutral
+        came_in = bool(where.get("entered")) and label == "normal" and not night and neutral and policy_on
         event = None if muted else _event_decision(camera_name, alert_ts, label, people, summary, alert_id,
                                                    entity_args, dict(where, entered=False) if came_in else where,
                                                    usual if usual.get("raise") and label == "normal" else None,

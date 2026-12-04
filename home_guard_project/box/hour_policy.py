@@ -75,6 +75,13 @@ def hours_of(settings: Optional[Mapping[str, Any]]) -> Tuple[int, int]:
     return read("night_start_hour", NIGHT[0]), read("night_end_hour", NIGHT[1])
 
 
+def is_on(settings: Optional[Mapping[str, Any]]) -> bool:
+    """box.yaml ``hour_policy: on``. Anything else is shadow: logged, no alert changes. On eval_set_v2 the rule lowers
+    98 of 124 real incidents outside the night, so it is live only when the owner says so (2026-12-04)."""
+    value = (settings or {}).get("hour_policy")
+    return value is True or str(value).strip().lower() == "on"
+
+
 def is_night(ts: float, hours: Tuple[int, int] = NIGHT) -> bool:
     start, end = hours
     hour = dt.datetime.fromtimestamp(float(ts)).hour
