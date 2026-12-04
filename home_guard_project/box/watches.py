@@ -24,6 +24,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -287,6 +288,10 @@ MATCH_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["m
                 "properties": {"match": {"type": "boolean"}, "line": {"type": "string"}}}
 
 
+# 2026-12-04 13:17 "holding an object" was told as "ייתכן שמחליף מיכל מים": a guess is not what he asked to hear about.
+_GUESS = re.compile(r"(?<![א-ת])(?:ייתכן|יתכן|אולי|כנראה)(?![א-ת])")
+
+
 def model_judge(model: Any) -> Callable[[str, str, str], Optional[str]]:
     """The judge of an event watch on a chat model (the v3 understanding model): the Hebrew line on a match, None on
     no match or any failure (a failed call never fires a watch)."""
@@ -307,7 +312,11 @@ def model_judge(model: Any) -> Callable[[str, str, str], Optional[str]]:
             return None
         if not isinstance(out, dict) or out.get("match") is not True:
             return None
-        return str(out.get("line") or "").strip() or summary
+        line = str(out.get("line") or "").strip()
+        if _GUESS.search(line):
+            log.info("Watch judge only guessed (%r): not sent", line[:120])
+            return None
+        return line or summary
 
     return judge
 
