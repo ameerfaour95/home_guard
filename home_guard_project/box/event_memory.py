@@ -41,7 +41,7 @@ log = logging.getLogger("box.event_memory")
 
 ARCHIVE_NAME = "events_archive.jsonl"
 KEYFRAMES_DIR = "keyframes"
-RETENTION_DAYS = 30.0
+RETENTION_DAYS = 90.0           # owner rule 2026-10-22: the journal is kept 90 days
 PRUNE_EVERY_SEC = 6 * 3600.0
 MIN_SIMILARITY = 0.3            # EventMemAgent's threshold
 DEFAULT_K = 3                   # EventMemAgent's top 3

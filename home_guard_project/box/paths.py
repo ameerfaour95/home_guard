@@ -9,7 +9,7 @@ Two layouts:
               registration.json, registration.published, network.json
     secrets\\  api_key.env (Administrators, SYSTEM and the box's task user only)
     data\\     live\\ (the collector's clips), outbox\\ (waiting for S3), production\\ (alert clips),
-              archive\\ (answered alerts, 14 days), state\\ (the assistant's and the house's memory),
+              archive\\ (answered alerts, 30 days), state\\ (the assistant's and the house's memory),
               scene_interview\\
     logs\\     runner, collector, upload and heartbeat logs, pid and flag files, ai_status.json,
               alert_mute.json, telegram_*.json(l), chat_images\\, preview\\, app_snapshots\\

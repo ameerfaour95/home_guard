@@ -41,6 +41,7 @@ from .boxconfig import (
     OUTBOX_DIR,
     PRODUCTION_ARCHIVE_DIR,
     PRODUCTION_LIVE_DIR,
+    PRODUCTION_BUCKET_DAYS,
     PRODUCTION_RETENTION_DAYS,
     RESTART_OPTIONS,
     BoxConfig,
@@ -92,6 +93,7 @@ def run_upload(
     chat_feed: Optional[str] = None,
     chat_state: Optional[str] = None,
     usage_dir: Optional[str] = None,
+    max_age_days: Optional[float] = None,
 ) -> Tuple[int, int]:
     """Move finished clips to the outbox and upload it. Returns ``(clips_moved, files_moved)``.
 
@@ -109,6 +111,9 @@ def run_upload(
     With *usage_dir* (the AI usage ledger, usage_ledger.py) its day files are
     copied the same way to the site outbox's ``usage/<day>.jsonl`` (outbox.copy_usage_ledger;
     progress in ``usage_upload_state.json`` in *usage_dir*). Also only with *keep_local*.
+
+    *max_age_days* leaves files older than that out of the upload. An S3 folder that empties sooner than the box
+    does would otherwise get every expired file again.
     """
     os.makedirs(outbox_dir, exist_ok=True)
     site_outbox = os.path.join(outbox_dir, cfg.site)
@@ -146,6 +151,7 @@ def run_upload(
             no_cleanup=True,
             allowed_labels=frozenset(),
             delete_local=not keep_local,
+            max_age_days=max_age_days,
         )
     if not uploaded_any:
         log.info("Outbox is empty — nothing to upload.")
@@ -426,8 +432,8 @@ def main() -> None:
         from home_guard_project.s3_upload.s3_upload import run as s3_run
 
         run_upload(cfg, LIVE_DIR, OUTBOX_DIR, s3_cfg.bucket, s3_cfg.workers, uploader=s3_run)
-        # Clips saved in inference mode are kept two weeks, on the box (so the owner can
-        # ask for them) and in an S3 folder the bucket empties after the same time. The
+        # Clips saved in inference mode are kept on the box for PRODUCTION_RETENTION_DAYS (so the owner can
+        # ask for them) and in an S3 folder the bucket empties after PRODUCTION_BUCKET_DAYS. The
         # Telegram conversation goes with them (production_<site>/chat/), for the Admin Center, and
         # so does the AI usage ledger (production_<site>/usage/, docs/contracts/usage_ledger.md).
         from . import paths, usage_ledger  # noqa: PLC0415
@@ -438,6 +444,7 @@ def main() -> None:
             uploader=s3_run, prefix_for=production_prefix, keep_local=True,
             chat_feed=os.path.join(paths.logs_dir(), FEED_NAME),
             usage_dir=usage_ledger.default_dir(),
+            max_age_days=PRODUCTION_BUCKET_DAYS,
         )
 
     key = put_heartbeat(_status(cfg), s3_cfg.bucket, s3_prefix(cfg.site))

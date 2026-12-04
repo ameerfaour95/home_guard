@@ -22,11 +22,12 @@ BOX_YAML = paths.box_yaml()
 
 # Inference (production) mode saves its alert clips in folders of its own, in the
 # same layout. They are uploaded like the collector's clips, but to an S3 folder
-# that the bucket empties after PRODUCTION_RETENTION_DAYS (see retention.py).
+# that the bucket empties after PRODUCTION_BUCKET_DAYS (see retention.py).
 PRODUCTION_LIVE_DIR = paths.production_dir()
 PRODUCTION_ARCHIVE_DIR = paths.archive_dir()
 PRODUCTION_PREFIX_ROOT = "production_"
-PRODUCTION_RETENTION_DAYS = 14
+PRODUCTION_RETENTION_DAYS = 30    # on the box, where the owner can ask for them (owner rule 2026-10-22)
+PRODUCTION_BUCKET_DAYS = 14       # the S3 copy: the bucket's own rule, changed only by running retention.py
 
 _SITE_RE = re.compile(r"^[a-z0-9_]+$")
 

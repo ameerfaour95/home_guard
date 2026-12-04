@@ -882,7 +882,7 @@ def keep_for_training(
 ) -> Optional[str]:
     """Copy the alert's clip and meta into the training folder, with the owner's answer in the meta.
 
-    The production folder and its online copy expire after two weeks; the
+    The production folder and its online copy expire; the
     training folder (the collector's own dataset) is uploaded for tagging and
     kept. The copy carries everything a tagger needs in one meta: the video,
     what the detector saw (``yolo``), what the AI said (``alert``) and the

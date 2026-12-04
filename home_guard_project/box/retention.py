@@ -7,7 +7,7 @@ Usage:
 
 A box in inference mode uploads its alert clips to ``production_<site>/``.
 This adds one lifecycle rule to the bucket: every object whose key starts with
-``production_`` is deleted PRODUCTION_RETENTION_DAYS after it was uploaded.
+``production_`` is deleted PRODUCTION_BUCKET_DAYS after it was uploaded.
 Nothing else in the bucket is touched: the tagging data and the
 ``dataset_<site>/`` folders have no such rule and are kept.
 
@@ -22,14 +22,14 @@ import json
 import logging
 from typing import Any, Dict, List
 
-from .boxconfig import PRODUCTION_PREFIX_ROOT, PRODUCTION_RETENTION_DAYS
+from .boxconfig import PRODUCTION_PREFIX_ROOT, PRODUCTION_BUCKET_DAYS
 
 log = logging.getLogger("box.retention")
 
 RULE_ID = "homeguard-production-expiry"
 
 
-def lifecycle_rule(days: int = PRODUCTION_RETENTION_DAYS) -> Dict[str, Any]:
+def lifecycle_rule(days: int = PRODUCTION_BUCKET_DAYS) -> Dict[str, Any]:
     """The rule that expires everything under ``production_``."""
     return {
         "ID": RULE_ID,
@@ -60,7 +60,7 @@ def current_rules(s3_client: Any, bucket: str) -> List[Dict[str, Any]]:
         raise
 
 
-def ensure_rule(s3_client: Any, bucket: str, days: int = PRODUCTION_RETENTION_DAYS) -> List[Dict[str, Any]]:
+def ensure_rule(s3_client: Any, bucket: str, days: int = PRODUCTION_BUCKET_DAYS) -> List[Dict[str, Any]]:
     """Add or update the rule on *bucket*. Returns the rules now in force."""
     rules = merged_rules(current_rules(s3_client, bucket), lifecycle_rule(days))
     s3_client.put_bucket_lifecycle_configuration(Bucket=bucket, LifecycleConfiguration={"Rules": rules})
@@ -85,7 +85,7 @@ def main() -> None:
 
     rules = ensure_rule(s3, bucket)
     log.info("s3://%s: objects under %s* are deleted %d days after upload. The bucket has %d rule(s).",
-             bucket, PRODUCTION_PREFIX_ROOT, PRODUCTION_RETENTION_DAYS, len(rules))
+             bucket, PRODUCTION_PREFIX_ROOT, PRODUCTION_BUCKET_DAYS, len(rules))
 
 
 if __name__ == "__main__":
